@@ -85,6 +85,7 @@ set( soca_test_input
   testinput/parameters_bump_loc.yml
   testinput/parameters_diffusion.yml
   testinput/parameters_diffusion_lowres.yml
+  testinput/pff.yml
   testinput/setcorscales.yml
   testinput/sqrtvertloc.yml
   testinput/state.yml
@@ -148,6 +149,7 @@ set( soca_test_ref
   testref/parameters_bump_cor_nicas.test
   testref/parameters_bump_cov.test
   testref/parameters_bump_loc.test
+  testref/pff.test
   testref/setcorscales.test
   testref/sqrtvertloc.test
   testref/tlm_toolbox_linearization_error.test
@@ -782,6 +784,10 @@ soca_add_test( NAME getkf
                TEST_DEPENDS test_soca_gridgen )
 
 soca_add_test( NAME eakf
+               EXE  soca_letkf.x
+               TEST_DEPENDS test_soca_gridgen )
+
+soca_add_test( NAME pff
                EXE  soca_letkf.x
                TEST_DEPENDS test_soca_gridgen )
 
