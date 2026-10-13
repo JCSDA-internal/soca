@@ -871,6 +871,12 @@ ecbuild_add_test( TARGET  test_soca_icephysics
                   SOURCES executables/TestIcePhysics.cc
                   LIBS    soca )
 
+# Pure-C++ unit test for the vertical coordinate behind Geometry::verticalCoord
+# ("levels", "m", "log depth"; used for GETKF vertical localization).
+ecbuild_add_test( TARGET  test_soca_verticalcoord
+                  SOURCES executables/TestVerticalCoordinate.cc
+                  LIBS    soca )
+
 # Regression test: legacy Fortran Soca2Cice path vs new C++ PostProcessIce
 # path on the same inputs. Compares the two output CICE restarts and accepts
 # a small bounded number of differing cells (marginal-zone shuffle picks
