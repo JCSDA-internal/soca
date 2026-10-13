@@ -120,6 +120,21 @@ namespace soca {
     // if "gen" is set, otherwise those fields will be read in from the gridspec file
     soca_geo_init_atlas_f90(keyGeom_, functionSpace_.get(), fields_.get(), &conf, gen);
 
+    // Vertical coordinate that the 3D geometry iterator reports (obs-space vertical localization
+    // compares it with the obs' vertical coordinate): the level index 1..nlevs set above
+    // (default), or the nominal layer depths ("m", for obs depths in metres) or "log depth".
+    const std::string iterVertCoord = conf.getString("iterator vertical coordinate", "levels");
+    if (iterVertCoord != "levels") {
+      auto vVertCoord = atlas::array::make_view<double, 2>(fields_.field("vert_coord"));
+      const std::vector<double> coord = verticalCoordinate(iterVertCoord, vVertCoord.shape(1),
+                                                           nominalLayerDepths_, logDepthOffset_);
+      for (atlas::idx_t jnode = 0; jnode < vVertCoord.shape(0); ++jnode) {
+        for (atlas::idx_t jlev = 0; jlev < vVertCoord.shape(1); ++jlev) {
+          vVertCoord(jnode, jlev) = coord[jlev];
+        }
+      }
+    }
+
     // fill in parts of the fieldset from the C++ side here
     if (gen) {
       // calculate rossby radius
