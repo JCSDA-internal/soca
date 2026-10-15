@@ -13,11 +13,14 @@
 #include "atlas/mesh/Mesh.h"
 #include "atlas/mesh/MeshBuilder.h"
 #include "atlas/output/Gmsh.h"
+#include "atlas/option.h"
 
 #include "eckit/config/Configuration.h"
+#include "eckit/exception/Exceptions.h"
 
 #include "oops/util/Timer.h"
 #include "oops/util/FieldSetHelpers.h"
+#include "oops/util/Logger.h"
 
 #include "soca/Geometry/Geometry.h"
 #include "soca/Geometry/VerticalCoordinate.h"
@@ -135,6 +138,49 @@ namespace soca {
       }
     }
 
+    // Optionally let the geometry iterator skip dry points ("iterator skip dry points"): land
+    // columns, and with 'iterator dimension: 3' every level whose level above is already below the
+    // sea floor (conservative: partly wet cells stay). Skipped points are not visited at all, e.g.
+    // no LETKF local analysis there.
+    if (conf.getBool("iterator skip dry points", false)) {
+      const size_t nlevs = fields_["vert_coord"].shape(1);
+      const bool byDepth = iteratorDimensions_ == 3;
+      if (byDepth && nominalLayerDepths_.size() != nlevs) {
+        throw eckit::UserError("'iterator skip dry points' with 'iterator dimension: 3' needs "
+                               "'nominal layer depths'", Here());
+      }
+      const auto vMaskH = atlas::array::make_view<double, 2>(fields_.field("mask_h"));
+      const auto vBathy = atlas::array::make_view<double, 2>(fields_.field("sea_floor_depth"));
+      const auto ghost = atlas::array::make_view<int, 1>(functionSpace_.ghost());
+      atlas::Field fMask = functionSpace_.createField<int>(atlas::option::name("iterator_mask") |
+                                                          atlas::option::levels(nlevs));
+      auto vMask = atlas::array::make_view<int, 2>(fMask);
+      size_t nvisit = 0, nall = 0;
+      for (atlas::idx_t jnode = 0; jnode < vMask.shape(0); ++jnode) {
+        for (size_t jlev = 0; jlev < nlevs; ++jlev) {
+          const bool wet = vMaskH(jnode, 0) > 0.0 &&
+              (!byDepth || jlev == 0 || nominalLayerDepths_[jlev - 1] < vBathy(jnode, 0));
+          vMask(jnode, jlev) = wet ? 1 : 0;
+          if (!ghost(jnode) && (byDepth || jlev == 0)) {
+            nall++;
+            if (wet) nvisit++;
+          }
+        }
+      }
+      // a PE with no wet point keeps its first owned point, so that it still has an iterator
+      // point (e.g. for the LETKF's obs patch center)
+      if (nvisit == 0) {
+        atlas::idx_t jnode = 0;
+        while (jnode < vMask.shape(0) && ghost(jnode)) jnode++;
+        if (jnode < vMask.shape(0)) vMask(jnode, 0) = 1;
+      }
+      fields_.add(fMask);
+      comm_.allReduceInPlace(nvisit, eckit::mpi::sum());
+      comm_.allReduceInPlace(nall, eckit::mpi::sum());
+      oops::Log::info() << "Geometry: iterator skips dry points, visits " << nvisit << " of "
+                        << nall << " points" << std::endl;
+    }
+
     // fill in parts of the fieldset from the C++ side here
     if (gen) {
       // calculate rossby radius
@@ -175,7 +221,11 @@ namespace soca {
     const auto & ghost = atlas::array::make_view<int, 1>(functionSpace_.ghost());
     size_t idx = 0;
     while (idx < ghost.size() && ghost(idx)) idx++;
-    return GeometryIterator(*this, idx, 0);
+    GeometryIterator iter(*this, idx, 0);
+    // with "iterator skip dry points", start at the first point the iterator visits
+    if (idx < ghost.size() && fields_.has("iterator_mask") &&
+        atlas::array::make_view<int, 2>(fields_["iterator_mask"])(idx, 0) == 0) ++iter;
+    return iter;
   }
 
   // -----------------------------------------------------------------------------

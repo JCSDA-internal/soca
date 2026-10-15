@@ -110,6 +110,9 @@ type, public :: soca_geom
     real(kind=kind_real), allocatable, dimension(:,:) :: mask2du
     !> mask for V grid. 0 = land 1 = ocean
     real(kind=kind_real), allocatable, dimension(:,:) :: mask2dv
+    !> ocean bottom depth at tracer points (m, MOM6 bathyT). gridgen writes it to the gridspec;
+    !! it is read back only with "iterator skip dry points"
+    real(kind=kind_real), allocatable, dimension(:,:) :: bathy
     !> \}
 
     !> \name other grid properties
@@ -177,6 +180,7 @@ subroutine soca_geom_init(self, f_conf, f_comm, gen)
   ! variables needed for reading gridspec file
   type(soca_io_reader) :: greader
   character(len=:), allocatable :: str
+  logical :: skip_dry
 
   ! MPI communicator
   self%f_comm = f_comm
@@ -218,6 +222,7 @@ subroutine soca_geom_init(self, f_conf, f_comm, gen)
     self%mask2d = grid%mask2dT
     self%mask2du = grid%mask2dCu
     self%mask2dv = grid%mask2dCv
+    self%bathy = grid%bathyT      ! [Z ~> m]: metres without MOM6 dimensional rescaling
     self%dx = grid%dxT
     self%dy = grid%dyT
     self%cell_area = grid%areaT
@@ -249,6 +254,11 @@ subroutine soca_geom_init(self, f_conf, f_comm, gen)
     call greader%enqueue("mask2d",  self%mask2d)
     call greader%enqueue("mask2du", self%mask2du)
     call greader%enqueue("mask2dv", self%mask2dv)
+    ! bottom depth: only for "iterator skip dry points" (older gridspec files do not have it)
+    if (f_conf%has("iterator skip dry points")) then
+      call f_conf%get_or_die("iterator skip dry points", skip_dry)
+      if (skip_dry) call greader%enqueue("bathy", self%bathy)
+    end if
     call greader%commit()
   endif
 
@@ -264,6 +274,7 @@ subroutine soca_geom_init(self, f_conf, f_comm, gen)
   call mpp_update_domains(self%mask2d, self%Domain%mpp_domain)
   call mpp_update_domains(self%mask2du, self%Domain%mpp_domain)
   call mpp_update_domains(self%mask2dv, self%Domain%mpp_domain)
+  call mpp_update_domains(self%bathy, self%Domain%mpp_domain)
   call mpp_update_domains(self%dx, self%Domain%mpp_domain)
   call mpp_update_domains(self%dy, self%Domain%mpp_domain)
   call mpp_update_domains(self%cell_area, self%Domain%mpp_domain)
@@ -294,6 +305,7 @@ subroutine soca_geom_end(self)
   if (allocated(self%mask2d))        deallocate(self%mask2d)
   if (allocated(self%mask2du))       deallocate(self%mask2du)
   if (allocated(self%mask2dv))       deallocate(self%mask2dv)
+  if (allocated(self%bathy))         deallocate(self%bathy)
   if (allocated(self%sin_rot))       deallocate(self%sin_rot)
   if (allocated(self%cos_rot))       deallocate(self%cos_rot)
   if (allocated(self%dx))            deallocate(self%dx)
@@ -323,6 +335,9 @@ subroutine soca_geom_init_fieldset(self, f_conf, gen)
   real(kind=kind_real), pointer :: vArea(:,:), vInterpMask(:,:), vVertCoord(:,:), &
                                    vMaskH(:,:), vMaskU(:,:), vMaskV(:,:), vCos(:,:), vSin(:,:)
   integer, pointer :: vGmask(:,:), vOwned(:,:)
+  type(atlas_field) :: fBathy
+  real(kind=kind_real), pointer :: vBathy(:,:)
+  logical :: skip_dry
 
   ! variables needed for reading in atlas fields from gridspec file
   integer :: v
@@ -450,6 +465,22 @@ subroutine soca_geom_init_fieldset(self, f_conf, gen)
     end do
   endif
 
+  ! bottom depth for the geometry iterator's dry-point mask ("iterator skip dry points")
+  skip_dry = .false.
+  if (f_conf%has("iterator skip dry points")) call f_conf%get_or_die("iterator skip dry points", skip_dry)
+  if (skip_dry) then
+    fBathy = self%functionspace%create_field(name='sea_floor_depth', kind=atlas_real(kind_real), levels=1)
+    call self%fieldset%add(fBathy)
+    call fBathy%data(vBathy)
+    do j=self%jsc,self%jec
+      do i=self%isc,self%iec
+        vBathy(1, self%atlas_ij2idx(i,j)) = self%bathy(i,j)
+      end do
+    end do
+    call fBathy%halo_exchange()
+    call fBathy%final()
+  end if
+
   ! done, cleanup
   call fArea%final()
   call fInterpMask%final()
@@ -507,6 +538,7 @@ subroutine soca_geom_allocate(self)
   allocate(self%mask2d(isd:ied,jsd:jed));        self%mask2d = 0.0_kind_real
   allocate(self%mask2du(isd:ied,jsd:jed));       self%mask2du = 0.0_kind_real
   allocate(self%mask2dv(isd:ied,jsd:jed));       self%mask2dv = 0.0_kind_real
+  allocate(self%bathy(isd:ied,jsd:jed));         self%bathy = 0.0_kind_real
 
   allocate(self%dx(isd:ied,jsd:jed));            self%dx = 0.0_kind_real
   allocate(self%dy(isd:ied,jsd:jed));            self%dy = 0.0_kind_real
@@ -637,6 +669,7 @@ subroutine soca_geom_write(self, f_conf)
   call gwriter%enqueue("mask2d",  self%mask2d)
   call gwriter%enqueue("mask2du", self%mask2du)
   call gwriter%enqueue("mask2dv", self%mask2dv)
+  call gwriter%enqueue("bathy",   self%bathy)
 
   ! atlas-derived fields
   atlasVars = [character(len=20) :: "rossby_radius", "distance_from_coast"]

@@ -69,16 +69,19 @@ GeometryIterator& GeometryIterator::operator++() {
   if (iIndex_ >= fs.size()) {
     throw eckit::Exception("Can't go past end on geometry iterator");
   }
-  // if needed, iterate over the vertical index
-  if (geom_.IteratorDimension() == 3) {
-    if (kIndex_ < klev_ - 1) {
-      kIndex_++;
-      return *this;
-    }
-    kIndex_ = 0;
-  }
   const auto & ghost = atlas::array::make_view<int, 1>(fs.ghost());
-  do { iIndex_++; } while (iIndex_ < fs.size() && ghost(iIndex_));
+  // with "iterator skip dry points" in the geometry, step past the points its mask leaves out
+  const bool masked = geom_.fields().has("iterator_mask");
+  do {
+    // if needed, iterate over the vertical index
+    if (geom_.IteratorDimension() == 3 && kIndex_ < klev_ - 1) {
+      kIndex_++;
+    } else {
+      kIndex_ = 0;
+      do { iIndex_++; } while (iIndex_ < fs.size() && ghost(iIndex_));
+    }
+  } while (masked && iIndex_ < fs.size() &&
+           atlas::array::make_view<int, 2>(geom_.fields()["iterator_mask"])(iIndex_, kIndex_) == 0);
   ASSERT(iIndex_ <= fs.size());
   return *this;
 }
