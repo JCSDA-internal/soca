@@ -22,6 +22,7 @@
 #include "oops/base/Variables.h"
 #include "oops/util/DateTime.h"
 #include "oops/util/parameters/NumericConstraints.h"
+#include "oops/util/parameters/OptionalParameter.h"
 #include "oops/util/parameters/Parameter.h"
 #include "oops/util/parameters/Parameters.h"
 #include "oops/util/parameters/RequiredParameter.h"
@@ -202,6 +203,13 @@ class PostProcessIce {
             "ice can carry an unphysical per-ice-area thickness. 0 disables "
             "the cap (default, legacy behaviour).",
             0.0, this, {oops::minConstraint(0.0)}};
+    oops::OptionalParameter<double> maxSstIce{"max sst for ice",
+            "Remove the analysis ice (concentration set to 0, so every category, "
+            "the snow and the tracers are cleared) in cells where the analysis "
+            "sea-surface temperature, the top layer of "
+            "sea_water_potential_temperature (degC), is above this value. Ice over "
+            "warm water can only come from the ocean obs through the ensemble "
+            "covariances (no ice obs there) and can stop CICE. Unset: off.", this};
     oops::Parameter<oops::Variables> analysisVars{"analysis variables",
             "Names of the ice-related analysis fields actually produced by the "
             "DA. `sea_ice_area_fraction` is required. For ice volume, list "
