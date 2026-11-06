@@ -144,8 +144,10 @@ inline void logClampCounts(
  * - "coastal increment filter": taper the T/S increments to zero near coastlines.
  * - "stability check": damp increments that destabilize the water column.
  * - "state bounds": keep the analysis of each listed variable within its bounds.
- * - "freezing point floor": keep the analysis temperature at or above the freezing point (plus
- *   an open-water margin where the background has no ice); runs after "state bounds".
+ * - "freezing point floor": in open water (the background has no ice), keep the analysis
+ *   temperature at or above the freezing point plus "open water margin", optionally only where
+ *   the background is at least "min background excess" above freezing; columns with ice in the
+ *   background are never changed; runs after "state bounds".
  *
  * @param xb The background state.
  * @param dx The increment to QC. Will be modified in place.
@@ -324,21 +326,25 @@ inline void qcIncrement(const soca::State& xb,
     const double margin = fpConfig.getDouble("open water margin", 0.0);
     const double iceThreshold = fpConfig.getDouble("ice threshold", 1.0e-4);
     const double minThickness = fpConfig.getDouble("min layer thickness", 1.0e-3);
-    if (!xbFs.has("sea_ice_area_fraction") && margin != 0.0) {
+    // Only where the background is at least this much above its freezing point (K; 0: anywhere)
+    const double minBkgExcess = fpConfig.getDouble("min background excess", 0.0);
+    if (!xbFs.has("sea_ice_area_fraction")) {
       oops::Log::warning() << "Increment QC: no sea_ice_area_fraction in the background, the "
-                           << "freezing point floor uses the open water margin everywhere"
+                           << "freezing point floor treats every column as open water"
                            << std::endl;
     }
     std::pair<size_t, double> raised =
         applyFreezingPointFloor(dxFs, xbFs, ghostView, viewBathy, viewHocn, viewDepth,
-                                dTfdS, dTfdp, rho0g, margin, iceThreshold, minThickness);
+                                dTfdS, dTfdp, rho0g, margin, iceThreshold, minThickness,
+                                minBkgExcess);
     size_t nRaised = raised.first;
     double maxRaise = raised.second;
     geom.getComm().allReduceInPlace(nRaised, eckit::mpi::sum());
     geom.getComm().allReduceInPlace(maxRaise, eckit::mpi::max());
-    oops::Log::info() << "QC: freezing point floor (open water margin " << margin
-                      << " K): raised " << nRaised << " points, by up to " << maxRaise
-                      << " K" << std::endl;
+    oops::Log::info() << "QC: freezing point floor (open water only, margin " << margin
+                      << " K, background at least " << minBkgExcess
+                      << " K above freezing): raised " << nRaised << " points, by up to "
+                      << maxRaise << " K" << std::endl;
   }
 
   dx.fromFieldSet(dxFs);

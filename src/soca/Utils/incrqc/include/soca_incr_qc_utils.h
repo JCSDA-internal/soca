@@ -494,15 +494,17 @@ inline std::map<std::string, std::pair<size_t, size_t>> applyBruteForceBoundsChe
 }  // end function
 
 /**
- * @brief Freezing-point floor: raise the analysis temperature (xb + dx) to at least the freezing
- * point wherever it is below it, so the analysis makes no sub-freezing water (MOM6 turns any such
- * water into frazil ice within the IAU window).
+ * @brief Freezing-point floor for open water: where the increment takes open water to below its
+ * freezing point (MOM6 turns such water into frazil ice within the IAU window), raise the analysis
+ * temperature (xb + dx) to the freezing point plus openWaterMargin.
  *
- * The freezing point follows MOM6's linear form, Tf = dTf/dS * S_a + dTf/dp * p, with the pressure
- * p = rho0 * g * depth at the layer centre and S_a the analysis salinity. In columns where the
- * background has no sea ice (concentration below iceThreshold, or no ice field at all) the floor is
- * Tf + openWaterMargin, so that the open-water analysis stays clear of freezing; under ice the
- * floor is Tf. Land, ghost nodes and vanished layers (thickness <= minThickness) are skipped.
+ * The freezing point follows MOM6's linear form, Tf = dTf/dS * S + dTf/dp * p, with the pressure
+ * p = rho0 * g * depth at the layer centre (S_a, the analysis salinity, for the floor). Columns
+ * where the background has sea ice (concentration >= iceThreshold) are never touched. With
+ * minBkgExcess > 0 only points whose background is at least minBkgExcess above its own freezing
+ * point are raised, i.e. only where the increment cools warm water past freezing. Land, ghost
+ * nodes and vanished layers (thickness <= minThickness) are skipped. Without an ice field in the
+ * background every column counts as open water.
  *
  * @return {number of points raised, largest raise (K)}, task-local.
  */
@@ -514,7 +516,8 @@ inline std::pair<size_t, double> applyFreezingPointFloor(
     const atlas::array::ArrayView<double, 2>& viewHocn,
     const atlas::array::ArrayView<double, 2>& viewDepth,
     const double dTfdS, const double dTfdp, const double rho0g,
-    const double openWaterMargin, const double iceThreshold, const double minThickness) {
+    const double openWaterMargin, const double iceThreshold, const double minThickness,
+    const double minBkgExcess) {
   auto dT = atlas::array::make_view<double, 2>(dxFs["sea_water_potential_temperature"]);
   const auto Tb = atlas::array::make_view<const double, 2>(
       xbFs.field("sea_water_potential_temperature"));
@@ -533,11 +536,15 @@ inline std::pair<size_t, double> applyFreezingPointFloor(
   for (atlas::idx_t jnode = 0; jnode < dT.shape(0); ++jnode) {
     if (ghostView(jnode) > 0) continue;
     if (viewBathy(jnode, 0) <= 0.0) continue;
-    const double margin = (hasIce && aice(jnode, 0) >= iceThreshold) ? 0.0 : openWaterMargin;
+    if (hasIce && aice(jnode, 0) >= iceThreshold) continue;  // nothing changes under ice
     for (atlas::idx_t level = 0; level < dT.shape(1); ++level) {
       if (viewHocn(jnode, level) <= minThickness) continue;
+      const double tfP = dTfdp * rho0g * viewDepth(jnode, level);
+      if (minBkgExcess > 0.0 && Tb(jnode, level) < dTfdS * Sb(jnode, level) + tfP + minBkgExcess) {
+        continue;  // background not well above freezing: leave it to the analysis
+      }
       const double sA = Sb(jnode, level) + (hasDS ? dS(jnode, level) : 0.0);
-      const double floorT = dTfdS * sA + dTfdp * rho0g * viewDepth(jnode, level) + margin;
+      const double floorT = dTfdS * sA + tfP + openWaterMargin;
       const double tA = Tb(jnode, level) + dT(jnode, level);
       if (tA < floorT) {
         dT(jnode, level) = floorT - Tb(jnode, level);
