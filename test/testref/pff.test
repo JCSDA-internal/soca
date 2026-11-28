@@ -41,39 +41,28 @@ molar_concentration_of_biomass_in_sea_water_in_p_units   min=0.0000000000000000 
 H(x) for member 1:
 
 SeaSurfaceTemp nobs= 199 Min=-0.7441076047036200, Max=30.2955112206964365, RMS=24.1542415128504437
-
-ADT nobs= 99 Min=-1.1929069605178635, Max=1.3891336108272321, RMS=0.7501724249667436
-
+ADT nobs= 99 Min=-1.2112562330830761, Max=1.3707843382620197, RMS=0.7455510957619061
 H(x) for member 2:
 
 SeaSurfaceTemp nobs= 199 Min=-1.2926307112395774, Max=30.4841785881009670, RMS=24.2118380260323285
-
-ADT nobs= 99 Min=-1.1899094089431328, Max=1.3705839957238304, RMS=0.7280970231666011
-
+ADT nobs= 99 Min=-1.2103736582593367, Max=1.3501197464076267, RMS=0.7228136738680112
 H(x) for member 3:
 
 SeaSurfaceTemp nobs= 199 Min=-0.7441076047036200, Max=30.2633211470504264, RMS=24.3332862432359640
-
-ADT nobs= 99 Min=-1.3113170534052305, Max=1.4184680738516637, RMS=0.7455287795980962
-
+ADT nobs= 99 Min=-1.3301715005349242, Max=1.3996136267219703, RMS=0.7407564743573108
 H(x) for member 4:
 
 SeaSurfaceTemp nobs= 199 Min=-0.8582812691598130, Max=30.6045092155533602, RMS=24.1751261362401451
-
-ADT nobs= 99 Min=-1.1380124010811423, Max=1.4184998010520409, RMS=0.7327654107991014
-
+ADT nobs= 99 Min=-1.1570514503871820, Max=1.3994607517460009, RMS=0.7278641411839877
 H(x) ensemble background mean: 
 
 SeaSurfaceTemp nobs= 190 Min=-0.7441076047036200, Max=30.3823358499043152, RMS=24.2905142987602680
-
-ADT nobs= 94 Min=-1.2014615059012803, Max=1.3991713703636917, RMS=0.7267517351147675
-
+ADT nobs= 94 Min=-1.2206382604805679, Max=1.3799946157844045, RMS=0.7222069125868520
 background y - H(x): 
 
 SeaSurfaceTemp nobs= 190 Min=-5.7729528751167400, Max=2.9165190476353704, RMS=1.2735071931212978
-
-ADT nobs= 94 Min=-0.5538478248680494, Max=0.4971260506454178, RMS=0.1849878892403299
-
+ADT nobs= 94 Min=-0.5346710702887619, Max=0.5163028052247054, RMS=0.1839912260119986
+ombg RMS: 1.0470079249845754
 Background mean :
   Valid time: 2018-04-15T00:00:00Z
                                     sea_water_salinity   min=10.7210460395083924   max=38.0000000000000000   mean=34.5212190251314084
@@ -86,24 +75,24 @@ Background mean :
 molar_concentration_of_biomass_in_sea_water_in_p_units   min=0.0000000000000000   max=0.0000001872794279   mean=0.0000000065402047
 Analysis mean :
   Valid time: 2018-04-15T00:00:00Z
-                                    sea_water_salinity   min=10.7210460395083924   max=39.5145368037819651   mean=34.5342136268929636
-                       sea_water_potential_temperature   min=-1.8000000000000000   max=36.3705832176884343   mean=6.0741505622014191
-                        sea_surface_height_above_geoid   min=-1.9884039680948049   max=0.9347010714376210   mean=-0.2796261035281346
-                           eastward_sea_water_velocity   min=-0.8612929343706808   max=0.7000766554857447   mean=-0.0002381930889842
-                          northward_sea_water_velocity   min=-0.7678430630649375   max=1.4343627579224303   mean=0.0020526186017071
+                                    sea_water_salinity   min=10.7210460395083924   max=39.5297256468684495   mean=34.5317494805639100
+                       sea_water_potential_temperature   min=-1.8000000000000000   max=36.3701233872287162   mean=6.0732981608862238
+                        sea_surface_height_above_geoid   min=-1.9771934752474185   max=0.9348164739298501   mean=-0.2781257990343147
+                           eastward_sea_water_velocity   min=-0.8612828072741870   max=0.7000650706697438   mean=-0.0002395109267177
+                          northward_sea_water_velocity   min=-0.7678544016525030   max=1.4343627589311274   mean=0.0020528854105014
                               sea_water_cell_thickness   min=0.0009999999999977   max=1345.6400000000003274   mean=128.6280642064969300
-        mass_concentration_of_chlorophyll_in_sea_water   min=-0.0030375926984745   max=4.6737524031387219   mean=0.1184908356160840
-molar_concentration_of_biomass_in_sea_water_in_p_units   min=-0.0000000003083151   max=0.0000001873898326   mean=0.0000000065381220
+        mass_concentration_of_chlorophyll_in_sea_water   min=-0.0030791881568182   max=4.6737523798941805   mean=0.1184928061804988
+molar_concentration_of_biomass_in_sea_water_in_p_units   min=-0.0000000003154255   max=0.0000001873731126   mean=0.0000000065381197
 Analysis mean increment :
   Valid time: 2018-04-15T00:00:00Z
-                                    sea_water_salinity   min=-2.1747786774554356   max=2.5262357827416224   mean=0.0129946017613332
-                       sea_water_potential_temperature   min=-4.8647769207040490   max=8.3349318041207070   mean=0.0109552296447619
-                        sea_surface_height_above_geoid   min=-0.2044230905258210   max=0.3073195449538448   mean=-0.0072969280880404
-                           eastward_sea_water_velocity   min=-0.0202712336595077   max=0.0198701212579294   mean=0.0000181269189330
-                          northward_sea_water_velocity   min=-0.0074618222906874   max=0.0307199519969917   mean=0.0000248706230313
+                                    sea_water_salinity   min=-2.2462855264862824   max=2.5414246258281068   mean=0.0105304554323905
+                       sea_water_potential_temperature   min=-4.8647241929450935   max=8.3344719736609889   mean=0.0101028283295328
+                        sea_surface_height_above_geoid   min=-0.1930006925061060   max=0.3164337530185248   mean=-0.0057966235942208
+                           eastward_sea_water_velocity   min=-0.0202710168571184   max=0.0198702130047227   mean=0.0000168090811995
+                          northward_sea_water_velocity   min=-0.0075506534918434   max=0.0307110916441294   mean=0.0000251374318256
                               sea_water_cell_thickness   min=0.0000000000000000   max=0.0000000000000000   mean=0.0000000000000000
-        mass_concentration_of_chlorophyll_in_sea_water   min=-0.0772171367778309   max=0.0726811774907947   mean=-0.0000322505205887
-molar_concentration_of_biomass_in_sea_water_in_p_units   min=-0.0000000073371563   max=0.0000000052220632   mean=-0.0000000000020827
+        mass_concentration_of_chlorophyll_in_sea_water   min=-0.0774140645124768   max=0.0726791755225260   mean=-0.0000302799561740
+molar_concentration_of_biomass_in_sea_water_in_p_units   min=-0.0000000074374185   max=0.0000000052633592   mean=-0.0000000000020850
 Forecast variance :
   Valid time: 2018-04-15T00:00:00Z
                                     sea_water_salinity   min=0.0000000000000000   max=1.8239276341677122   mean=0.0464818888856853
@@ -116,49 +105,36 @@ Forecast variance :
 molar_concentration_of_biomass_in_sea_water_in_p_units   min=0.0000000000000000   max=0.0000000000000000   mean=0.0000000000000000
 Analysis variance :
   Valid time: 2018-04-15T00:00:00Z
-                                    sea_water_salinity   min=0.0000000000000000   max=1.7983711000402620   mean=0.0447643550327288
-                       sea_water_potential_temperature   min=0.0000000000000000   max=9.0183386738155598   mean=0.2384136404373406
-                        sea_surface_height_above_geoid   min=0.0000000000000000   max=0.0582777181316340   mean=0.0032031904308532
-                           eastward_sea_water_velocity   min=0.0000000000000000   max=0.0001184813830321   mean=0.0000013073918960
-                          northward_sea_water_velocity   min=0.0000000000000000   max=0.0001009003811902   mean=0.0000006192040455
+                                    sea_water_salinity   min=0.0000000000000000   max=1.7988489293200645   mean=0.0447749003444958
+                       sea_water_potential_temperature   min=0.0000000000000000   max=9.0183390381131971   mean=0.2383877031278137
+                        sea_surface_height_above_geoid   min=0.0000000000000000   max=0.0583021844555554   mean=0.0032040457584454
+                           eastward_sea_water_velocity   min=0.0000000000000000   max=0.0001184894601333   mean=0.0000013072661017
+                          northward_sea_water_velocity   min=0.0000000000000000   max=0.0001009033099853   mean=0.0000006192385375
                               sea_water_cell_thickness   min=0.0000000000000000   max=0.0000000000000000   mean=0.0000000000000000
-        mass_concentration_of_chlorophyll_in_sea_water   min=0.0000000000000000   max=0.0042869521547019   mean=0.0000134941134551
+        mass_concentration_of_chlorophyll_in_sea_water   min=0.0000000000000000   max=0.0042869543237017   mean=0.0000134940160025
 molar_concentration_of_biomass_in_sea_water_in_p_units   min=0.0000000000000000   max=0.0000000000000000   mean=0.0000000000000000
 H(x) for member 1:
 
-SeaSurfaceTemp nobs= 199 Min=-0.7441076047036200, Max=30.3858141911813249, RMS=24.0284919163484716
-
-ADT nobs= 99 Min=-1.2706528754243669, Max=1.3833770192625727, RMS=0.7623342081949469
-
+SeaSurfaceTemp nobs= 199 Min=-0.7441076047036200, Max=30.3858413222602977, RMS=24.0290206126522037
+ADT nobs= 99 Min=-1.2810620152067607, Max=1.3612963339958961, RMS=0.7557021898577173
 H(x) for member 2:
 
-SeaSurfaceTemp nobs= 199 Min=-1.2645624304613365, Max=30.7006609225785816, RMS=24.0786226511281782
-
-ADT nobs= 99 Min=-1.2710948115281298, Max=1.3686185110474396, RMS=0.7419081567362872
-
+SeaSurfaceTemp nobs= 199 Min=-1.2834607060004841, Max=30.7005150202459518, RMS=24.0792611018502747
+ADT nobs= 99 Min=-1.2849264027717924, Max=1.3445993096815410, RMS=0.7348730062377422
 H(x) for member 3:
 
-SeaSurfaceTemp nobs= 199 Min=-0.7441076047036200, Max=30.4131439694479973, RMS=24.1888500013984107
-
-ADT nobs= 99 Min=-1.3785207570156142, Max=1.4110211406806941, RMS=0.7570150858227885
-
+SeaSurfaceTemp nobs= 199 Min=-0.7441076047036200, Max=30.4131079647140119, RMS=24.1895655917862413
+ADT nobs= 99 Min=-1.3913393430157817, Max=1.3884740060872720, RMS=0.7503691116588578
 H(x) for member 4:
 
-SeaSurfaceTemp nobs= 199 Min=-0.8755577733870097, Max=30.6442644284059433, RMS=24.0457984183833204
-
-ADT nobs= 99 Min=-1.1862443714426951, Max=1.4141708457510052, RMS=0.7456049834657448
-
+SeaSurfaceTemp nobs= 199 Min=-0.8938192635830218, Max=30.6442575833567865, RMS=24.0464356333048066
+ADT nobs= 99 Min=-1.1991425005330192, Max=1.3915564995297209, RMS=0.7389037543673387
 H(x) ensemble analysis mean: 
 
-SeaSurfaceTemp nobs= 190 Min=-0.7441076047036200, Max=30.3009546027465149, RMS=24.1412055919527795
-
-ADT nobs= 94 Min=-1.2762221438359584, Max=1.3942968791854278, RMS=0.7411030982035438
-
+SeaSurfaceTemp nobs= 190 Min=-0.7441076047036200, Max=30.2988126657817602, RMS=24.1418434856816901
+ADT nobs= 94 Min=-1.2891175653818383, Max=1.3714815373236076, RMS=0.7347103033238234
 analysis y - H(x): 
 
-SeaSurfaceTemp nobs= 190 Min=-3.1278178754741242, Max=2.1720968651460577, RMS=0.6496672038339170
-
-ADT nobs= 94 Min=-0.5460347199550724, Max=0.3892622613617250, RMS=0.1569395630792052
-
-ombg RMS: 1.0470660506201215
-oman RMS: 0.5390002576408961
+SeaSurfaceTemp nobs= 190 Min=-3.1244254228571675, Max=2.1663689393069703, RMS=0.6492024522822580
+ADT nobs= 94 Min=-0.5245869788275673, Max=0.4074755256393053, RMS=0.1564576418493648
+oman RMS: 0.5385790903265955
