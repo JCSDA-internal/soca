@@ -30,9 +30,6 @@
 // -----------------------------------------------------------------------------
 namespace soca {
 
-  // layers thinner than this (m) are vanished
-  constexpr double kVanishedThickness = 0.01;
-
   // -----------------------------------------------------------------------------
   Geometry::Geometry(const eckit::Configuration & conf,
                      const eckit::mpi::Comm & comm, const bool gen)
@@ -149,7 +146,6 @@ namespace soca {
       fieldsMetadata_(other.fieldsMetadata_),
       fmsinput_(other.fmsinput_),
       iterType_(other.iterType_),
-      lastWet_(other.lastWet_),
       iterCount_(other.iterCount_),
       iterLevels_(other.iterLevels_),
       nodeLevels_(other.nodeLevels_),
@@ -170,7 +166,7 @@ namespace soca {
     size_t idx = 0;
     while (idx < ghost.size() && ghost(idx)) idx++;
     GeometryIterator iter(*this, idx, 0);
-    // skip dry points
+    // skip land
     if (idx < ghost.size() && !iteratorVisits(idx, 0)) ++iter;
     return iter;
   }
@@ -192,10 +188,9 @@ namespace soca {
                              "'layer thickness file' in the geometry", Here());
     }
 
-    // last wet level, depths and nodes of each column
+    // depths and nodes of each column
     const size_t nlevs = fields_["vert_coord"].shape(1);
     const size_t npts = functionSpace_.size();
-    lastWet_.assign(npts, nlevs - 1);  // without layer thickness, every level is wet
     if (hasThickness) {
       const auto vThick = atlas::array::make_view<double, 2>(fields_["layer_thickness"]);
       auto vVertCoord = atlas::array::make_view<double, 2>(fields_["vert_coord"]);
@@ -205,19 +200,17 @@ namespace soca {
       }
       std::vector<double> depth(nlevs), coord(nlevs);
       for (size_t i = 0; i < npts; ++i) {
-        // layer-centre depths; the last wet level is the deepest layer that is not vanished
+        // layer-centre depths
         double top = 0.0;
-        lastWet_[i] = 0;
         for (size_t k = 0; k < nlevs; ++k) {
           depth[k] = top + 0.5 * vThick(i, k);
           top += vThick(i, k);
-          if (vThick(i, k) > kVanishedThickness) lastWet_[i] = k;
         }
         if (depthCoord) {
           for (size_t k = 0; k < nlevs; ++k) vVertCoord(i, k) = depth[k];
         }
         if (iterType_ == IteratorType::nodes) {
-          nodeLevels_[i] = nodeLevels(depth, lastWet_[i], params.nodeDepths.value());
+          nodeLevels_[i] = nodeLevels(depth, params.nodeDepths.value());
           for (size_t k = 0; k < nlevs; ++k) {
             switch (params.nodeInterpolation.value()) {
               case NodeInterpolation::levels:   coord[k] = k + 1.0; break;
@@ -232,7 +225,7 @@ namespace soca {
     }
 
     // vertical points visited in each column: none on land and at ghost points (mask_h is not
-    // halo-exchanged), and none below the sea floor
+    // halo-exchanged)
     const auto ghost = atlas::array::make_view<int, 1>(functionSpace_.ghost());
     const auto vMaskH = atlas::array::make_view<double, 2>(fields_["mask_h"]);
     iterCount_.assign(npts, 0);
@@ -242,7 +235,7 @@ namespace soca {
       firstOwned = std::min(firstOwned, i);
       if (vMaskH(i, 0) <= 0.0) continue;
       iterCount_[i] = iterType_ == IteratorType::columns ? 1
-                    : iterType_ == IteratorType::levels ? lastWet_[i] + 1 : nodeLevels_[i].size();
+                    : iterType_ == IteratorType::levels ? nlevs : nodeLevels_[i].size();
     }
     // keep one point on all-land PEs: the LETKF averages the iterator points to find each PE's
     // obs patch center, which fails for an empty iterator
@@ -253,9 +246,8 @@ namespace soca {
     }
     iterLevels_ = std::max<size_t>(1, *std::max_element(iterCount_.begin(), iterCount_.end()));
     comm_.allReduceInPlace(nvisit, eckit::mpi::sum());
-    oops::Log::info() << "Geometry: iterator visits " << nvisit
-                      << " points (land" << (hasThickness ? " and below the sea floor" : "")
-                      << " skipped)" << std::endl;
+    oops::Log::info() << "Geometry: iterator visits " << nvisit << " points (land skipped)"
+                      << std::endl;
   }
 
   // -----------------------------------------------------------------------------
@@ -270,13 +262,13 @@ namespace soca {
                              std::vector<double> & tau) const {
     if (iterType_ == IteratorType::columns) {
       k1 = 0;
-      k2 = lastWet_[i];
+      k2 = fields_["vert_coord"].shape(1) - 1;
       tau.assign(k2 + 1, 1.0);
     } else if (iterType_ == IteratorType::levels) {
       k1 = k2 = k;
       tau.assign(1, 1.0);
     } else {
-      nodeHatSupport(nodeCoord_[i], nodeLevels_[i], lastWet_[i], k, k1, k2, tau);
+      nodeHatSupport(nodeCoord_[i], nodeLevels_[i], k, k1, k2, tau);
     }
   }
 

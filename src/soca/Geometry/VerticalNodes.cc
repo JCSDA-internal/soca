@@ -15,12 +15,12 @@
 namespace soca {
 
 // -----------------------------------------------------------------------------
-std::vector<size_t> nodeLevels(const std::vector<double> & depth, const size_t lastWet,
+std::vector<size_t> nodeLevels(const std::vector<double> & depth,
                                const std::vector<double> & nodeDepths) {
   std::vector<size_t> nodes{0};
   for (const double d : nodeDepths) {
     size_t kmin = 0;
-    for (size_t k = 1; k <= lastWet; ++k) {
+    for (size_t k = 1; k < depth.size(); ++k) {
       if (std::fabs(depth[k] - d) < std::fabs(depth[kmin] - d)) kmin = k;
     }
     if (kmin > nodes.back()) nodes.push_back(kmin);
@@ -30,12 +30,11 @@ std::vector<size_t> nodeLevels(const std::vector<double> & depth, const size_t l
 
 // -----------------------------------------------------------------------------
 void nodeHatSupport(const std::vector<double> & coord, const std::vector<size_t> & nodes,
-                    const size_t lastWet, const size_t g, size_t & k1, size_t & k2,
-                    std::vector<double> & tau) {
-  ASSERT(g < nodes.size() && nodes[0] == 0 && nodes.back() <= lastWet);
+                    const size_t g, size_t & k1, size_t & k2, std::vector<double> & tau) {
+  ASSERT(g < nodes.size() && nodes[0] == 0 && nodes.back() < coord.size());
   const size_t kg = nodes[g];
   k1 = (g == 0) ? 0 : nodes[g - 1] + 1;
-  k2 = (g + 1 == nodes.size()) ? lastWet : nodes[g + 1] - 1;
+  k2 = (g + 1 == nodes.size()) ? coord.size() - 1 : nodes[g + 1] - 1;
   // linear between the node levels ka < kb: in coord, or in level index if coord does not increase
   auto ramp = [&](const size_t k, const size_t ka, const size_t kb) {
     const double den = coord[kb] - coord[ka];

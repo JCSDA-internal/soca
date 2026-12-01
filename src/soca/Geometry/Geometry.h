@@ -66,7 +66,7 @@ namespace soca {
       size_t iteratorLevels() const {return iterLevels_;}
       /// Model level (0-based) of the iterator's point (i, k).
       size_t iteratorLevel(const size_t i, const size_t k) const;
-      /// False on land, at ghost points and below the sea floor.
+      /// False on land and at ghost points.
       bool iteratorVisits(const size_t i, const size_t k) const {return k < iterCount_[i];}
       bool columnIterator() const {return iterType_ == IteratorType::columns;}
       /// Levels k1..k2 that the iterator's point (i, k) covers in Increment::get/setLocal, and
@@ -105,7 +105,6 @@ namespace soca {
       std::shared_ptr<FieldsMetadata> fieldsMetadata_;
       atlas::FieldSet fields_;
       IteratorType iterType_;
-      std::vector<size_t> lastWet_;                   // last level above the sea floor
       std::vector<size_t> iterCount_;                 // vertical points visited, per column
       size_t iterLevels_;                             // max of iterCount_ over all columns
       std::vector<std::vector<size_t>> nodeLevels_;   // vertical nodes of each column

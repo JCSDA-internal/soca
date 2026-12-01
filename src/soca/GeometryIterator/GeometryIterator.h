@@ -30,7 +30,7 @@ namespace soca {
 /// \details
 /// This iterator allows traversal of the 3D grid points in the SOCA Geometry object.
 /// It iterates over non-ghost horizontal points (indexed by i) and, if 3D iterator is
-/// requested in Geometry, over vertical levels or nodes (indexed by k). Dry points are skipped.
+/// requested in Geometry, over vertical levels or nodes (indexed by k). Land points are skipped.
 ///
 /// The iterator provides methods to:
 /// - Access 3D coordinates (longitude, latitude, vertical coordinate) via operator*()
