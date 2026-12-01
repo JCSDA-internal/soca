@@ -58,6 +58,7 @@ struct Traits {
   typedef ufo::ObsLocalization<GeometryIterator>   ObsLocalization;
 
   static void registerModels();
+  static void registerNorms() {}
 };
 
 }  // namespace soca
