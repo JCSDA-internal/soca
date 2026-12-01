@@ -6,6 +6,7 @@
  */
 
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 
 #include "atlas/functionspace.h"
@@ -15,23 +16,29 @@
 #include "atlas/output/Gmsh.h"
 
 #include "eckit/config/Configuration.h"
+#include "eckit/exception/Exceptions.h"
 
 #include "oops/util/Timer.h"
 #include "oops/util/FieldSetHelpers.h"
+#include "oops/util/Logger.h"
 
 #include "soca/Geometry/Geometry.h"
+#include "soca/Geometry/IteratorParameters.h"
+#include "soca/Geometry/VerticalNodes.h"
 #include "soca/Utils/readNcAndInterp.h"
 
 // -----------------------------------------------------------------------------
 namespace soca {
+
+  // layers thinner than this (m) are vanished
+  constexpr double kVanishedThickness = 0.01;
 
   // -----------------------------------------------------------------------------
   Geometry::Geometry(const eckit::Configuration & conf,
                      const eckit::mpi::Comm & comm, const bool gen)
     : comm_(comm),
       fieldsMetadata_(std::make_shared<FieldsMetadata>(conf.getString("fields metadata"))),
-      fmsinput_(comm, conf),
-      iteratorDimensions_(conf.getInt("iterator dimension", 2))
+      fmsinput_(comm, conf)
   {
     fmsinput_.updateNameList();
 
@@ -117,6 +124,8 @@ namespace soca {
     // if "gen" is set, otherwise those fields will be read in from the gridspec file
     soca_geo_init_atlas_f90(keyGeom_, functionSpace_.get(), fields_.get(), &conf, gen);
 
+    setupIterator(conf);
+
     // fill in parts of the fieldset from the C++ side here
     if (gen) {
       // calculate rossby radius
@@ -139,7 +148,12 @@ namespace soca {
     : comm_(other.comm_),
       fieldsMetadata_(other.fieldsMetadata_),
       fmsinput_(other.fmsinput_),
-      iteratorDimensions_(other.iteratorDimensions_) {
+      iterType_(other.iterType_),
+      lastWet_(other.lastWet_),
+      iterCount_(other.iterCount_),
+      iterLevels_(other.iterLevels_),
+      nodeLevels_(other.nodeLevels_),
+      nodeCoord_(other.nodeCoord_) {
     throw eckit::Exception("Geometry copy constructor is not implemented");
   }
 
@@ -155,7 +169,115 @@ namespace soca {
     const auto & ghost = atlas::array::make_view<int, 1>(functionSpace_.ghost());
     size_t idx = 0;
     while (idx < ghost.size() && ghost(idx)) idx++;
-    return GeometryIterator(*this, idx, 0);
+    GeometryIterator iter(*this, idx, 0);
+    // skip dry points
+    if (idx < ghost.size() && !iteratorVisits(idx, 0)) ++iter;
+    return iter;
+  }
+
+  // -----------------------------------------------------------------------------
+
+  void Geometry::setupIterator(const eckit::Configuration & conf) {
+    if (conf.has("iterator dimension")) {
+      throw eckit::UserError("'iterator dimension: N' is replaced by 'iterator: {type: Nd}'",
+                             Here());
+    }
+    IteratorParameters params;
+    params.validateAndDeserialize(conf.getSubConfiguration("iterator"));
+    iterType_ = params.type.value();
+    const bool depthCoord = params.verticalCoordinate.value() == IteratorCoordinate::depth;
+    const bool hasThickness = fields_.has("layer_thickness");
+    if (!hasThickness && (depthCoord || iterType_ == IteratorType::nodes)) {
+      throw eckit::UserError("iterator 'vertical coordinate: depth' and 'type: nodes' need "
+                             "'layer thickness file' in the geometry", Here());
+    }
+
+    // last wet level, depths and nodes of each column
+    const size_t nlevs = fields_["vert_coord"].shape(1);
+    const size_t npts = functionSpace_.size();
+    lastWet_.assign(npts, nlevs - 1);  // without layer thickness, every level is wet
+    if (hasThickness) {
+      const auto vThick = atlas::array::make_view<double, 2>(fields_["layer_thickness"]);
+      auto vVertCoord = atlas::array::make_view<double, 2>(fields_["vert_coord"]);
+      if (iterType_ == IteratorType::nodes) {
+        nodeLevels_.resize(npts);
+        nodeCoord_.resize(npts);
+      }
+      std::vector<double> depth(nlevs), coord(nlevs);
+      for (size_t i = 0; i < npts; ++i) {
+        // layer-centre depths; the last wet level is the deepest layer that is not vanished
+        double top = 0.0;
+        lastWet_[i] = 0;
+        for (size_t k = 0; k < nlevs; ++k) {
+          depth[k] = top + 0.5 * vThick(i, k);
+          top += vThick(i, k);
+          if (vThick(i, k) > kVanishedThickness) lastWet_[i] = k;
+        }
+        if (depthCoord) {
+          for (size_t k = 0; k < nlevs; ++k) vVertCoord(i, k) = depth[k];
+        }
+        if (iterType_ == IteratorType::nodes) {
+          nodeLevels_[i] = nodeLevels(depth, lastWet_[i], params.nodeDepths.value());
+          for (size_t k = 0; k < nlevs; ++k) {
+            switch (params.nodeInterpolation.value()) {
+              case NodeInterpolation::levels:   coord[k] = k + 1.0; break;
+              case NodeInterpolation::depth:    coord[k] = depth[k]; break;
+              case NodeInterpolation::logDepth:
+                coord[k] = std::log(depth[k] + params.logDepthOffset.value()); break;
+            }
+          }
+          nodeCoord_[i] = coord;
+        }
+      }
+    }
+
+    // vertical points visited in each column: none on land and at ghost points (mask_h is not
+    // halo-exchanged), and none below the sea floor
+    const auto ghost = atlas::array::make_view<int, 1>(functionSpace_.ghost());
+    const auto vMaskH = atlas::array::make_view<double, 2>(fields_["mask_h"]);
+    iterCount_.assign(npts, 0);
+    size_t firstOwned = npts;
+    for (size_t i = 0; i < npts; ++i) {
+      if (ghost(i)) continue;
+      firstOwned = std::min(firstOwned, i);
+      if (vMaskH(i, 0) <= 0.0) continue;
+      iterCount_[i] = iterType_ == IteratorType::columns ? 1
+                    : iterType_ == IteratorType::levels ? lastWet_[i] + 1 : nodeLevels_[i].size();
+    }
+    // keep one point on all-land PEs: the LETKF averages the iterator points to find each PE's
+    // obs patch center, which fails for an empty iterator
+    size_t nvisit = std::accumulate(iterCount_.begin(), iterCount_.end(), size_t(0));
+    if (nvisit == 0 && firstOwned < npts) {
+      iterCount_[firstOwned] = 1;
+      nvisit = 1;
+    }
+    iterLevels_ = std::max<size_t>(1, *std::max_element(iterCount_.begin(), iterCount_.end()));
+    comm_.allReduceInPlace(nvisit, eckit::mpi::sum());
+    oops::Log::info() << "Geometry: iterator visits " << nvisit
+                      << " points (land" << (hasThickness ? " and below the sea floor" : "")
+                      << " skipped)" << std::endl;
+  }
+
+  // -----------------------------------------------------------------------------
+
+  size_t Geometry::iteratorLevel(const size_t i, const size_t k) const {
+    return iterType_ == IteratorType::nodes ? nodeLevels_[i][k] : k;
+  }
+
+  // -----------------------------------------------------------------------------
+
+  void Geometry::localLevels(const size_t i, const size_t k, size_t & k1, size_t & k2,
+                             std::vector<double> & tau) const {
+    if (iterType_ == IteratorType::columns) {
+      k1 = 0;
+      k2 = lastWet_[i];
+      tau.assign(k2 + 1, 1.0);
+    } else if (iterType_ == IteratorType::levels) {
+      k1 = k2 = k;
+      tau.assign(1, 1.0);
+    } else {
+      nodeHatSupport(nodeCoord_[i], nodeLevels_[i], lastWet_[i], k, k1, k2, tau);
+    }
   }
 
   // -----------------------------------------------------------------------------
