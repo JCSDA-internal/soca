@@ -26,6 +26,7 @@
 #include "soca/Fortran.h"
 #include "soca/Geometry/FmsInput.h"
 #include "soca/Geometry/GeometryFortran.h"
+#include "soca/Geometry/IteratorParameters.h"
 #include "soca/GeometryIterator/GeometryIterator.h"
 
 #include "oops/util/ObjectCounter.h"
@@ -60,7 +61,18 @@ namespace soca {
 
       GeometryIterator begin() const;
       GeometryIterator end() const;
-      int IteratorDimension() const {return iteratorDimensions_;}
+
+      /// Maximum number of vertical points per column the iterator visits.
+      size_t iteratorLevels() const {return iterLevels_;}
+      /// Model level (0-based) of the iterator's point (i, k).
+      size_t iteratorLevel(const size_t i, const size_t k) const;
+      /// False on land and at ghost points.
+      bool iteratorVisits(const size_t i, const size_t k) const {return k < iterCount_[i];}
+      bool columnIterator() const {return iterType_ == IteratorType::columns;}
+      /// Levels k1..k2 that the iterator's point (i, k) covers in Increment::get/setLocal, and
+      /// their weights tau[k - k1] (all 1 except between vertical nodes).
+      void localLevels(const size_t i, const size_t k, size_t & k1, size_t & k2,
+                       std::vector<double> & tau) const;
       std::vector<size_t> variableSizes(const oops::Variables & vars) const;
       std::vector<double> verticalCoord(std::string &) const;
 
@@ -84,6 +96,7 @@ namespace soca {
       void mask(std::vector<double> &, const bool, const char) const;
       Geometry & operator=(const Geometry &);
       void print(std::ostream &) const;
+      void setupIterator(const eckit::Configuration &);
 
       int keyGeom_;
       const eckit::mpi::Comm & comm_;
@@ -91,7 +104,11 @@ namespace soca {
       atlas::functionspace::NodeColumns functionSpace_;
       std::shared_ptr<FieldsMetadata> fieldsMetadata_;
       atlas::FieldSet fields_;
-      int iteratorDimensions_;
+      IteratorType iterType_;
+      std::vector<size_t> iterCount_;                 // vertical points visited, per column
+      size_t iterLevels_;                             // max of iterCount_ over all columns
+      std::vector<std::vector<size_t>> nodeLevels_;   // vertical nodes of each column
+      std::vector<std::vector<double>> nodeCoord_;    // coordinate the nodes are interpolated in
       std::string uid_;
   };
   // -----------------------------------------------------------------------------
