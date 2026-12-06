@@ -27,8 +27,7 @@ ParametricOceanStdDev::ParametricOceanStdDev(
     const oops::Variables & outerVars,
     const eckit::Configuration & covarConfig,
     const Parameters_ & params,
-    const oops::FieldSet3D & xb,
-    const oops::FieldSet3D & fg)
+    const oops::FieldSet3D & xb)
   : saber::OuterBlockBase(params, xb.validTime(), geom, outerVars),
     geom_(geom),
     innerVars_(outerVars)
