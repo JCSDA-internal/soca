@@ -46,6 +46,7 @@ set( soca_test_input
   testinput/eakf.yml
   testinput/ensanpproc.yml
   testinput/ensanpproc_ensda.yml
+  testinput/ensemble_interfaces.yml
   testinput/ensmeanandvariance.yml
   testinput/enspert.yml
   testinput/ensrecenter.yml
@@ -403,6 +404,10 @@ soca_add_test( NAME state
 
 soca_add_test( NAME increment
                SRC  TestIncrement.cc
+               TEST_DEPENDS test_soca_gridgen )
+
+soca_add_test( NAME ensemble_interfaces
+               SRC  TestEnsembleInterfaces.cc
                TEST_DEPENDS test_soca_gridgen )
 
 soca_add_test( NAME modelaux
