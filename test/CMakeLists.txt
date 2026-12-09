@@ -74,6 +74,7 @@ set( soca_test_input
   testinput/letkf.yml
   testinput/letkf_onestep_redist.yml
   testinput/letkf3d.yml
+  testinput/letkf_nodes.yml
   testinput/linearmodel_oceaniceemulator.yml
   testinput/makeobs.yml
   testinput/model.yml
@@ -150,6 +151,7 @@ set( soca_test_ref
   testref/letkf.test
   testref/letkf_onestep_redist.test
   testref/letkf3d.test
+  testref/letkf_nodes.test
   testref/makeobs.test
   testref/oceanSmoother.test
   testref/parameters_bump_cor_nicas_scales.test
@@ -791,6 +793,11 @@ soca_add_test( NAME letkf3d
               #  NOTRAPFPE
                TEST_DEPENDS test_soca_gridgen )
 
+# LETKF at vertical nodes
+soca_add_test( NAME letkf_nodes
+               EXE  soca_letkf.x
+               TEST_DEPENDS test_soca_gridgen )
+
 soca_add_test( NAME letkf_split_observer
                EXE  soca_letkf.x
               #  NOTRAPFPE
@@ -893,6 +900,11 @@ soca_add_test( NAME soca2cice_new_keepvolume
 # (adjustThicknessCategories, enforceFreeboard). No YAML / MPI / Geometry needed.
 ecbuild_add_test( TARGET  test_soca_icephysics
                   SOURCES executables/TestIcePhysics.cc
+                  LIBS    soca )
+
+# Pure-C++ unit test for the vertical node levels and their hat functions
+ecbuild_add_test( TARGET  test_soca_verticalnodes
+                  SOURCES executables/TestVerticalNodes.cc
                   LIBS    soca )
 
 # Regression test: legacy Fortran Soca2Cice path vs new C++ PostProcessIce

@@ -19,7 +19,7 @@ namespace soca {
 
 GeometryIterator::GeometryIterator(const GeometryIterator& iter)
   : geom_(iter.geom_), iIndex_(iter.iIndex_), kIndex_(iter.kIndex_),
-    klev_(geom_.fields()["vert_coord"].shape(1)) {
+    klev_(iter.klev_) {
 }
 
 // -----------------------------------------------------------------------------
@@ -27,7 +27,7 @@ GeometryIterator::GeometryIterator(const GeometryIterator& iter)
 GeometryIterator::GeometryIterator(const Geometry& geom,
                                    const size_t & iindex, const size_t & kindex)
   : geom_(geom), iIndex_(iindex), kIndex_(kindex),
-    klev_(geom.fields()["vert_coord"].shape(1)) {
+    klev_(geom.iteratorLevels()) {
 }
 
 // -----------------------------------------------------------------------------
@@ -51,7 +51,7 @@ eckit::geometry::Point3 GeometryIterator::operator*() const {
   const auto & vLonLat = atlas::array::make_view<double, 2>(lonlat);
   const auto & vertcoord = atlas::array::make_view<double, 2>(geom_.fields()["vert_coord"]);
   return eckit::geometry::Point3(vLonLat(iIndex_, 0), vLonLat(iIndex_, 1),
-                                 vertcoord(iIndex_, kIndex_));
+                                 vertcoord(iIndex_, geom_.iteratorLevel(iIndex_, kIndex_)));
 }
 
 // -----------------------------------------------------------------------------
@@ -69,16 +69,16 @@ GeometryIterator& GeometryIterator::operator++() {
   if (iIndex_ >= fs.size()) {
     throw eckit::Exception("Can't go past end on geometry iterator");
   }
-  // if needed, iterate over the vertical index
-  if (geom_.IteratorDimension() == 3) {
-    if (kIndex_ < klev_ - 1) {
-      kIndex_++;
-      return *this;
-    }
-    kIndex_ = 0;
-  }
   const auto & ghost = atlas::array::make_view<int, 1>(fs.ghost());
-  do { iIndex_++; } while (iIndex_ < fs.size() && ghost(iIndex_));
+  // advance, skipping dry points
+  do {
+    if (kIndex_ + 1 < klev_) {
+      kIndex_++;
+    } else {
+      kIndex_ = 0;
+      do { iIndex_++; } while (iIndex_ < fs.size() && ghost(iIndex_));
+    }
+  } while (iIndex_ < fs.size() && !geom_.iteratorVisits(iIndex_, kIndex_));
   ASSERT(iIndex_ <= fs.size());
   return *this;
 }
