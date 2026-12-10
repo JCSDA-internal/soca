@@ -28,6 +28,7 @@
 #include "oops/util/Logger.h"
 
 #include "soca/Geometry/Geometry.h"
+#include "soca/Increment/Increment.h"
 #include "soca/PostProcess/IcePhysics.h"
 #include "soca/State/State.h"
 
@@ -93,10 +94,38 @@ PostProcessIce::PostProcessIce(const Geometry & geom,
       "PostProcessIce: itd.category bounds must have length ncat+1", Here());
   }
   const std::string & concIncr = params_.concentrationIncrement.value();
-  if (concIncr != "keep thickness" && concIncr != "keep volume") {
+  if (concIncr != "keep thickness" && concIncr != "keep volume" &&
+      concIncr != "thin ice") {
     throw eckit::UserError(
-      "PostProcessIce: concentration increment must be `keep thickness` or "
-      "`keep volume`", Here());
+      "PostProcessIce: concentration increment must be `keep thickness`, "
+      "`keep volume` or `thin ice`", Here());
+  }
+  if (concIncr == "thin ice") {
+    // The `thin ice` mode leaves the background state of surviving ice
+    // untouched, so the options that rewrite it must be switched off
+    // explicitly (their defaults are on).
+    const auto & th = params_.thermo.value();
+    if (params_.freeboard.value().enforce.value() || th.clampTsfc.value() ||
+        th.updateSnowThermo.value() || th.resetPonds.value() ||
+        th.capSurfaceIceEnthalpy.value()) {
+      throw eckit::UserError(
+        "PostProcessIce: `concentration increment: thin ice` requires "
+        "`freeboard: enforce: false` and, under `thermo`, `clamp Tsfc: false`, "
+        "`update snow thermo: false`, `reset ponds: false` and "
+        "`cap surface ice enthalpy: false`", Here());
+    }
+    if (!th.seedNewIce.value()) {
+      throw eckit::UserError(
+        "PostProcessIce: `concentration increment: thin ice` requires "
+        "`thermo: seed new ice: true`", Here());
+    }
+    // `max sst for ice` edits the analysis concentration, which this mode
+    // does not use where the increment is zero or positive.
+    if (params_.maxSstIce.value() != boost::none) {
+      throw eckit::UserError(
+        "PostProcessIce: `max sst for ice` is not supported with "
+        "`concentration increment: thin ice`", Here());
+    }
   }
 
   // Build a global lat/lon KDTree across all ranks. Payload is the 1-based
@@ -165,6 +194,22 @@ PostProcessIce::PostProcessIce(const Geometry & geom,
 // -----------------------------------------------------------------------------
 
 State PostProcessIce::postprocess(const State & analysis) const {
+  if (params_.concentrationIncrement.value() == "thin ice") {
+    throw eckit::UserError(
+      "PostProcessIce: `concentration increment: thin ice` needs the analysis "
+      "increment; call postprocess(analysis, increment)", Here());
+  }
+  State restart = readRestart(geom_, analysis.validTime());
+  State pproc(geom_, restart);
+  State result = runPostprocess(pproc, restart, analysis, nullptr);
+  writeRestart(pproc, analysis.validTime());
+  return result;
+}
+
+// -----------------------------------------------------------------------------
+
+State PostProcessIce::postprocess(const State & analysis,
+                                  const Increment & increment) const {
   // 1. Read the per-category CICE background restart.
   State restart = readRestart(geom_, analysis.validTime());
 
@@ -172,7 +217,8 @@ State PostProcessIce::postprocess(const State & analysis) const {
   //    the per-cat CICE state we'll write back; the returned State is
   //    the aggregate (aice, hice, hsno) on analysis's geometry.
   State pproc(geom_, restart);
-  State result = runPostprocess(pproc, restart, analysis);
+  State result = runPostprocess(pproc, restart, analysis,
+                                &increment.fieldSet());
 
   // 3. Write the postprocessed CICE restart (update mode).
   writeRestart(pproc, analysis.validTime());
@@ -184,7 +230,8 @@ State PostProcessIce::postprocess(const State & analysis) const {
 
 State PostProcessIce::runPostprocess(State & pproc,
                                      const State & restart,
-                                     const State & analysis) const {
+                                     const State & analysis,
+                                     const atlas::FieldSet * incrFields) const {
   // Restart background fields (read-only)
   const atlas::FieldSet & bgfields = restart.fieldSet();
   // Analysis fields (read-only)
@@ -233,8 +280,12 @@ State PostProcessIce::runPostprocess(State & pproc,
   // Background remnants: cells with 0 < bg aice < `min background aice` are
   // treated as ice-free in the per-cell pass (and in the new-ice mask).
   const double min_bg_aice = params_.lowConcentration.value().minBackgroundAice.value();
+  // Not used by the `thin ice` mode, which never rewrites cells without an
+  // increment.
+  const bool thin_ice = (params_.concentrationIncrement.value() == "thin ice");
   std::vector<std::uint8_t> bg_remnant(field_size, 0);
   for (size_t jnode = 0; jnode < field_size; ++jnode) {
+    if (thin_ice) break;
     if (bg_aice[jnode] > icephysics::Constants::puny && bg_aice[jnode] < min_bg_aice) {
       bg_remnant[jnode] = 1;
     }
@@ -413,6 +464,44 @@ State PostProcessIce::runPostprocess(State & pproc,
   std::size_t bin_clip_slots = 0;
   double      bin_clip_max_abs_dh = 0.0;
 
+  // `thin ice` mode: increment views, per-cell flags and budget sums.
+  std::vector<double> d_aice_vec;
+  std::vector<std::uint8_t> cellModified;   // sized only in `thin ice` mode
+  std::vector<std::uint8_t> thinSeeded;     // category 1 seeded as new ice
+  const double incr_tol = params_.minConcIncrement.value();
+  const double h_new = std::min(std::max(params_.newIceThickness.value(),
+                                         hicat[0] + dhi_min),
+                                hicat[1] - dhi_min);
+  std::size_t thin_removed = 0, thin_emptied = 0, thin_added = 0, thin_seeded = 0;
+  std::size_t thin_ignored_h = 0;
+  // Area-weighted changes (m2 for area, m3 for volumes), [0] north, [1] south.
+  std::vector<double> thin_dA(2, 0.0), thin_dV(2, 0.0), thin_dVs(2, 0.0);
+  const auto thin_ghost = atlas::array::make_view<int, 1>(
+      geom_.functionSpace().ghost());
+  const bool thin_has_area = geom_.fields().has("area");
+  if (thin_ice) {
+    if (incrFields == nullptr || !incrFields->has("sea_ice_area_fraction")) {
+      throw eckit::UserError(
+        "PostProcessIce: `concentration increment: thin ice` needs an increment "
+        "with sea_ice_area_fraction", Here());
+    }
+    d_aice_vec.assign(field_size, 0.0);
+    const auto v = atlas::array::make_view<double, 2>(
+        incrFields->field("sea_ice_area_fraction"));
+    for (size_t jn = 0; jn < field_size; ++jn) d_aice_vec[jn] = v(jn, 0);
+    cellModified.assign(field_size, 0);
+    thinSeeded.assign(field_size, 0);
+    // Thickness and snow increments are not applied in this mode; count them
+    // so that it is visible in the log when the DA starts producing them.
+    for (const std::string name : {"sea_ice_thickness", "sea_ice_snow_thickness"}) {
+      if (!incrFields->has(name)) continue;
+      const auto vh = atlas::array::make_view<double, 2>(incrFields->field(name));
+      for (size_t jn = 0; jn < field_size; ++jn) {
+        if (!thin_ghost(jn) && std::fabs(vh(jn, 0)) > 1.0e-6) ++thin_ignored_h;
+      }
+    }
+  }
+
   // ----------------------------------------------------------------------
   // Per-cell pass. For each owned cell:
   //   1. clamp analysis bounds;
@@ -445,6 +534,89 @@ State PostProcessIce::runPostprocess(State & pproc,
       } else {
         ++remnant_reseeded;
       }
+    }
+
+    // -------------------- `thin ice` mode -----------------------------------
+    // Apply the concentration increment to the restart. Cells without an
+    // increment are left exactly as read. Surviving ice keeps its thickness,
+    // snow depth and tracers; only the thinnest ice is removed or added.
+    if (thin_ice) {
+      const double a_rst = bg_aice[jnode];
+      const double da = d_aice_vec[jnode];
+      double a_tgt = a_rst;
+      if (isLand) {
+        a_tgt = 0.0;
+      } else if (std::fabs(da) > incr_tol) {
+        a_tgt = std::min(1.0, std::max(0.0, a_rst + da));
+        // The DA analysis has no ice: remove what the restart still has.
+        if (da < 0.0 && ai_an <= icephysics::Constants::puny) a_tgt = 0.0;
+        if (a_tgt < min_aice_output) a_tgt = 0.0;
+      }
+
+      if (a_tgt < a_rst) {
+        // Remove area from the thinnest category first.
+        double need = a_rst - a_tgt;
+        for (std::size_t k = 0; k < ncat_ && need > 0.0; ++k) {
+          const double a_k = new_aice_cat[k](jnode, 0);
+          if (a_k <= 0.0) continue;
+          if (a_tgt <= 0.0 || need >= a_k - icephysics::Constants::ain_min) {
+            new_aice_cat[k](jnode, 0) = 0.0;
+            new_vice_cat[k](jnode, 0) = 0.0;
+            new_vsno_cat[k](jnode, 0) = 0.0;
+            need -= a_k;
+          } else {
+            const double frac = (a_k - need) / a_k;
+            new_aice_cat[k](jnode, 0) = a_k - need;
+            new_vice_cat[k](jnode, 0) *= frac;
+            new_vsno_cat[k](jnode, 0) *= frac;
+            need = 0.0;
+          }
+        }
+        cellModified[jnode] = 1;
+        if (!thin_ghost(jnode)) {
+          ++thin_removed;
+          if (a_tgt <= 0.0) ++thin_emptied;
+        }
+      } else if (a_tgt > a_rst) {
+        // Add area to category 1.
+        const double add = a_tgt - a_rst;
+        const double a_1 = new_aice_cat[0](jnode, 0);
+        if (a_1 > icephysics::Constants::ain_min) {
+          const double fac = (a_1 + add) / a_1;
+          new_aice_cat[0](jnode, 0) = a_1 + add;
+          new_vice_cat[0](jnode, 0) *= fac;
+          new_vsno_cat[0](jnode, 0) *= fac;
+        } else {
+          new_aice_cat[0](jnode, 0) = a_1 + add;
+          new_vice_cat[0](jnode, 0) = h_new * (a_1 + add);
+          new_vsno_cat[0](jnode, 0) = 0.0;
+          thinSeeded[jnode] = 1;
+          if (!thin_ghost(jnode)) ++thin_seeded;
+        }
+        cellModified[jnode] = 1;
+        if (!thin_ghost(jnode)) ++thin_added;
+      }
+
+      if (cellModified[jnode] && !thin_ghost(jnode)) {
+        double dA = 0.0, dV = 0.0, dVs = 0.0;
+        for (std::size_t k = 0; k < ncat_; ++k) {
+          dA  += new_aice_cat[k](jnode, 0) - bg_aice_cat[k](jnode, 0);
+          dV  += new_vice_cat[k](jnode, 0) - bg_vice_cat[k](jnode, 0);
+          dVs += new_vsno_cat[k](jnode, 0) - bg_vsno_cat[k](jnode, 0);
+        }
+        const double w = thin_has_area
+            ? atlas::array::make_view<double, 2>(geom_.fields().field("area"))(jnode, 0)
+            : 1.0;
+        const std::size_t ih = (lonlat_(jnode, 1) >= 0.0) ? 0 : 1;
+        thin_dA[ih]  += w * dA;
+        thin_dV[ih]  += w * dV;
+        thin_dVs[ih] += w * dVs;
+      }
+
+      outAice(jnode, 0) = totalAice(new_aice_cat, jnode);
+      outHice(jnode, 0) = meanHice(new_vice_cat, outAice(jnode, 0), jnode);
+      outHsno(jnode, 0) = meanHsno(new_vsno_cat, outAice(jnode, 0), jnode);
+      continue;
     }
 
     // -------------------- Case 1: LAND or ICE2NOICE -----------------------
@@ -663,7 +835,43 @@ State PostProcessIce::runPostprocess(State & pproc,
   diagComm.allReduceInPlace(low_conc_capped,           eckit::mpi::sum());
   diagComm.allReduceInPlace(low_conc_max_h,            eckit::mpi::max());
 
-  if (do_rebin) {
+  if (thin_ice) {
+    diagComm.allReduceInPlace(thin_removed,   eckit::mpi::sum());
+    diagComm.allReduceInPlace(thin_emptied,   eckit::mpi::sum());
+    diagComm.allReduceInPlace(thin_added,     eckit::mpi::sum());
+    diagComm.allReduceInPlace(thin_seeded,    eckit::mpi::sum());
+    diagComm.allReduceInPlace(thin_ignored_h, eckit::mpi::sum());
+    for (std::size_t ih = 0; ih < 2; ++ih) {
+      diagComm.allReduceInPlace(thin_dA[ih],  eckit::mpi::sum());
+      diagComm.allReduceInPlace(thin_dV[ih],  eckit::mpi::sum());
+      diagComm.allReduceInPlace(thin_dVs[ih], eckit::mpi::sum());
+    }
+    oops::Log::info() << "PostProcessIce: thin ice mode: area removed in "
+                      << thin_removed << " cells (" << thin_emptied
+                      << " emptied), added in " << thin_added << " cells ("
+                      << thin_seeded << " with new ice seeded at " << h_new
+                      << " m); all other cells unchanged." << std::endl;
+    const std::string unitA = thin_has_area ? " km2" : " (unweighted)";
+    const std::string unitV = thin_has_area ? " km3" : " (unweighted)";
+    const double sA = thin_has_area ? 1.0e-6 : 1.0;
+    const double sV = thin_has_area ? 1.0e-9 : 1.0;
+    const std::vector<std::string> hemi = {"north", "south"};
+    for (std::size_t ih = 0; ih < 2; ++ih) {
+      oops::Log::info() << "PostProcessIce: thin ice mode, " << hemi[ih]
+                        << ": ice area change " << sA * thin_dA[ih] << unitA
+                        << ", ice volume change " << sV * thin_dV[ih] << unitV
+                        << ", snow volume change " << sV * thin_dVs[ih] << unitV
+                        << std::endl;
+    }
+    if (thin_ignored_h > 0) {
+      oops::Log::warning() << "PostProcessIce: thin ice mode does not apply "
+                           << "thickness or snow increments; non-zero values "
+                           << "found at " << thin_ignored_h
+                           << " (cell, variable) pairs were ignored."
+                           << std::endl;
+    }
+  }
+  if (do_rebin && !thin_ice) {
     oops::Log::info() << "PostProcessIce: ITD rebin visited "
                       << rebin_visited << " cells; aicen-mutated "
                       << rebin_aicen_mutations << " (max |Δaicen|="
@@ -720,6 +928,8 @@ State PostProcessIce::runPostprocess(State & pproc,
         newIce.data[jnode * ncat_ + k] = 1;
       }
     }
+    // `thin ice` mode: category 1 re-seeded over a negligible background area.
+    if (thin_ice && thinSeeded[jnode]) newIce.data[jnode * ncat_] = 1;
   }
 
   const auto & thermoParams = params_.thermo.value();
@@ -741,7 +951,7 @@ State PostProcessIce::runPostprocess(State & pproc,
     }
   }
 
-  applyThermoStage(pproc.fieldSet(), snowTouched);
+  applyThermoStage(pproc.fieldSet(), snowTouched, cellModified);
 
   if (thermoParams.seedNewIce.value()) {
     std::size_t fallbacks = seedNewIce(pproc.fieldSet(), newIce,
@@ -871,13 +1081,15 @@ double PostProcessIce::meanHsno(const std::vector<atlas::array::ArrayView<double
 
 void PostProcessIce::applyThermoStage(
     const atlas::FieldSet & fset,
-    const std::vector<std::uint8_t> & snowTouched) const {
+    const std::vector<std::uint8_t> & snowTouched,
+    const std::vector<std::uint8_t> & onlyCells) const {
   const auto & thermoParams = params_.thermo.value();
   const bool clampTsfc        = thermoParams.clampTsfc.value();
   const bool updateSnowThermo = thermoParams.updateSnowThermo.value();
   const bool capSurfaceQice   = thermoParams.capSurfaceIceEnthalpy.value();
   const bool resetPonds       = thermoParams.resetPonds.value();
-  if (!clampTsfc && !updateSnowThermo && !capSurfaceQice && !resetPonds) return;
+  if (!clampTsfc && !updateSnowThermo && !capSurfaceQice && !resetPonds &&
+      onlyCells.empty()) return;
 
   const std::size_t iceLev = params_.ice_lev.value();
   const std::size_t snoLev = params_.sno_lev.value();
@@ -919,6 +1131,7 @@ void PostProcessIce::applyThermoStage(
   const std::size_t lSurf = 0;
 
   for (std::size_t jnode = 0; jnode < field_size; ++jnode) {
+    if (!onlyCells.empty() && !onlyCells[jnode]) continue;
     for (std::size_t k = 0; k < ncat_; ++k) {
       const double aice = aiceCat[k](jnode, 0);
       if (aice <= 0.0) {

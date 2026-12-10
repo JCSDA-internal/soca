@@ -44,6 +44,7 @@ class Postproc : public oops::Application {
                               this->getComm());
 
     std::unique_ptr<soca::State> analysis;
+    std::unique_ptr<soca::Increment> increment;
     if (fullConfig.has("analysis")) {
       analysis = std::make_unique<soca::State>(geom, fullConfig.getSubConfiguration("analysis"));
     } else {
@@ -52,16 +53,18 @@ class Postproc : public oops::Application {
       oops::Log::test() << " Background: " << bg << std::endl;
 
       // 3DVar increment, read on the bg's variables and time.
-      soca::Increment incr(geom, bg.variables(), bg.validTime());
-      incr.read(fullConfig.getSubConfiguration("increment"));
+      increment = std::make_unique<soca::Increment>(geom, bg.variables(), bg.validTime());
+      increment->read(fullConfig.getSubConfiguration("increment"));
 
       // analysis = bg + incr
       analysis = std::make_unique<soca::State>(bg);
-      *analysis += incr;
+      *analysis += *increment;
     }
     oops::Log::test() << " Analysis: " << *analysis << std::endl;
     PostProcessIce ppIce(geom, fullConfig.getSubConfiguration("postprocess ice"));
-    const soca::State result = ppIce.postprocess(*analysis);
+    // With an increment available, pass it too (needed by the `thin ice` mode).
+    const soca::State result = increment ? ppIce.postprocess(*analysis, *increment)
+                                         : ppIce.postprocess(*analysis);
     oops::Log::test() << " Postprocessed state: " << result << std::endl;
     return 0;
   }

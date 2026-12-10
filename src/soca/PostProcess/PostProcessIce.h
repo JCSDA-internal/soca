@@ -30,6 +30,7 @@
 namespace soca {
 
 class Geometry;
+class Increment;
 class State;
 
 class PostProcessIce {
@@ -238,8 +239,27 @@ class PostProcessIce {
             "background volume + ai_an * (analysis hice - background hice), "
             "i.e. the background volume when the DA leaves thickness unchanged. "
             "When `analysis variables` lists `sea_ice_volume`, both give the "
-            "analysed volume.",
+            "analysed volume. `thin ice`: increment-based mode (needs the "
+            "increment, see postprocess(analysis, increment)). The restart is "
+            "changed only where the concentration increment exceeds `min "
+            "concentration increment`. A negative increment removes area from "
+            "the thinnest category first; a positive one adds area to category "
+            "1 (at its own thickness and snow depth, or at `new ice thickness` "
+            "without snow when category 1 is empty). All other categories and "
+            "all their tracers are left as in the background, so the ice volume "
+            "changes as little as possible. Thickness and snow increments are "
+            "not applied in this mode. The ITD rebin, snow distribution, "
+            "freeboard and background-remnant steps are not used.",
             "keep thickness", this};
+    oops::Parameter<double> minConcIncrement{"min concentration increment",
+            "`thin ice` mode only: cells whose concentration increment is not "
+            "larger (in absolute value) than this are written back unchanged.",
+            1.0e-6, this, {oops::minConstraint(0.0)}};
+    oops::Parameter<double> newIceThickness{"new ice thickness",
+            "`thin ice` mode only: thickness (m) of the ice seeded in category "
+            "1 when a positive concentration increment meets an empty category "
+            "1. Limited to the interior of the category 1 bin.",
+            0.2, this, {oops::minConstraint(0.0)}};
     oops::Parameter<LowConcentrationParameters> lowConcentration{"low concentration",
             "Background cutoff and thickness cap for low-concentration cells.",
             {}, this};
@@ -277,6 +297,12 @@ class PostProcessIce {
   /// restart (after all per-cat adjustments).
   State postprocess(const State & analysis) const;
 
+  /// @brief Same as postprocess(analysis), with the analysis increment
+  /// (analysis minus the DA background). Required by `concentration
+  /// increment: thin ice`, which applies the increment to the restart instead
+  /// of driving the restart to the analysis; the other modes ignore it.
+  State postprocess(const State & analysis, const Increment & increment) const;
+
  private:
   /// @brief Names of the CICE-restart fields PostProcessIce needs on the
   /// input State. Fully determined by `ncat / iceLev / snoLev`.
@@ -304,8 +330,12 @@ class PostProcessIce {
   /// `pproc` (after all per-cat adjustments). Built without adding extra
   /// fields to `pproc.fieldSet()` so `pproc` keeps the per-cat schema
   /// the CICE-restart writer expects.
+  ///
+  /// `incrFields` is the analysis increment (may be null; required by the
+  /// `thin ice` mode).
   State runPostprocess(State & pproc, const State & restart,
-                       const State & analysis) const;
+                       const State & analysis,
+                       const atlas::FieldSet * incrFields) const;
 
 
   /// Thermo / pond pass. Mutates the CICE thermo/pond fields of `fset` in
@@ -316,8 +346,13 @@ class PostProcessIce {
   /// non-zero where the snow distribution step modified vsnon on that
   /// (node, cat) slot. Used to gate the apnd/hpnd reset; ipnd is never
   /// reset. May be empty when `reset ponds` is off.
+  ///
+  /// `onlyCells` (sized `field_size`, or empty) restricts the pass to the
+  /// cells flagged non-zero. When it is non-empty the stale-thermo cleanup of
+  /// empty categories runs on those cells even if every option is off.
   void applyThermoStage(const atlas::FieldSet & fset,
-                        const std::vector<std::uint8_t> & snowTouched) const;
+                        const std::vector<std::uint8_t> & snowTouched,
+                        const std::vector<std::uint8_t> & onlyCells) const;
 
   /// @brief Per-cell donor record assembled by the sparse halo exchange. Holds
   /// the donor cell's per-category ice values so consumers (donorMeanIce in
