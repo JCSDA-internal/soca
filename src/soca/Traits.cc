@@ -7,9 +7,12 @@
 
 #include <string>
 
+#include "oops/base/LinearModelBase.h"
 #include "oops/base/ModelBase.h"
+#include "oops/interface/LinearModel.h"
 #include "oops/interface/Model.h"
 
+#include "soca/LinearModel/OceanIceEmulator/LinearModelOceanIceEmulator.h"
 #include "soca/Model/OceanIceEmulator/ModelOceanIceEmulator.h"
 #include "soca/Traits.h"
 
@@ -18,6 +21,12 @@ namespace soca {
 void Traits::registerModels() {
   static oops::ModelMaker<Traits, oops::interface::Model<Traits, ModelOceanIceEmulator> >
       makerSoca_("ModelOceanIceEmulator");
+}
+
+void Traits::registerLinearModels() {
+  static oops::LinearModelMaker<Traits,
+                                oops::interface::LinearModel<Traits, LinearModelOceanIceEmulator> >
+      makerSocaTlm_("LinearModelOceanIceEmulator");
 }
 
 }  // namespace soca
