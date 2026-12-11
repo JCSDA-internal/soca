@@ -12,7 +12,6 @@
 
 #include "oops/generic/UnstructuredInterpolator.h"
 
-#include "soca/Covariance/ErrorCovariance.h"
 #include "soca/Geometry/Geometry.h"
 #include "soca/GeometryIterator/GeometryIterator.h"
 #include "soca/Increment/Increment.h"
@@ -36,14 +35,12 @@ namespace soca {
  */
 struct Traits {
   static std::string name() {return "SOCA";}
-  static std::string nameCovar() {return "SocaError";}
 
   typedef soca::Geometry                  Geometry;
   typedef soca::GeometryIterator          GeometryIterator;
   typedef soca::State                     State;
   typedef soca::Increment                 Increment;
   typedef oops::UnstructuredInterpolator  LocalInterpolator;
-  typedef soca::ErrorCovariance           Covariance;  // Not actually used, just empty stubs
 
   typedef soca::LinearModelOceanIceEmulator  LinearModel;
 
@@ -58,6 +55,7 @@ struct Traits {
   typedef ufo::ObsLocalization<GeometryIterator>   ObsLocalization;
 
   static void registerModels();
+  static void registerCovariances();
   static void registerNorms() {}
 };
 
