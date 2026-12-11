@@ -349,9 +349,12 @@ State PostProcessIce::runPostprocess(State & pproc,
       a_hsno_vec[jn] = (ai > icephysics::Constants::puny) ? v(jn, 0) / ai : 0.0;
     }
   }
-  // hsno bg-fallback is left to the existing per-cell snow block: when
-  // a_hsno_vec[jnode] is non-positive (the default sentinel) it recovers
-  // hsn_target from the bg snow cell-mean. So nothing to do here.
+  // hsno bg-fallback is left to the per-cell snow block: when hsno is not
+  // an analysis variable (a_hsno_vec keeps its -1 sentinel) it recovers
+  // hsn_target from the bg snow cell-mean. When hsno IS analysed, a
+  // non-positive value is a real analysis (e.g. bg + negative increment)
+  // and must be honoured (clamped to 0), not replaced by the background.
+  const bool hsno_analysed = has_hsno_th || has_hsno_vol;
 
   // parameters
   const auto & itd = params_.itd.value();
@@ -563,13 +566,14 @@ State PostProcessIce::runPostprocess(State & pproc,
     }
     if (ai_now > icephysics::Constants::puny) {
       // Target cell-mean snow thickness:
-      //   * use analysis hsno when available;
-      //   * fall back to background cell-mean.
+      //   * use analysis hsno when hsno is an analysis variable (a
+      //     non-positive analysis was clamped to 0 above and stays 0);
+      //   * otherwise fall back to background cell-mean.
       // Background remnants are re-seeded like NOICE2ICE cells, without snow
       // (their analysis hsno is the remnant's own).
       double hsn_target = isRemnant ? 0.0 : a_hsno_vec[jnode];
-      if (!isRemnant && hsn_target <= 0.0) {
-        // Recover from background.
+      if (!isRemnant && !hsno_analysed) {
+        // hsno not analysed: recover from background.
         double bg_vsno_sum = 0.0;
         for (size_t icat = 0; icat < ncat_; ++icat) {
           bg_vsno_sum += bg_vsno_cat[icat](jnode, 0);
