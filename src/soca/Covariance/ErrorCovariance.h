@@ -42,11 +42,11 @@ namespace soca {
 
       ErrorCovariance(const Geometry &, const oops::Variables &,
                       const eckit::Configuration &,
-                      const State &, const State &) {
+                      const State &) {
         throw eckit::NotImplemented("You should not be using SocaError, use SABER!", Here());}
       ~ErrorCovariance() {}
 
-      void linearize(const State &, const Geometry &) {}
+      void linearize(const State &) {}
       void multiply(const Increment &, Increment &) const {}
       void inverseMultiply(const Increment &, Increment &) const {}
       void randomize(Increment &) const {}

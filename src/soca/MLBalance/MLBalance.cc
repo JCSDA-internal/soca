@@ -29,8 +29,7 @@ MLBalance::MLBalance(
     const oops::Variables & outerVars,
     const eckit::Configuration & mlbConf,
     const Parameters_ & params,
-    const oops::FieldSet3D & xb,
-    const oops::FieldSet3D & fg)
+    const oops::FieldSet3D & xb)
   : saber::OuterBlockBase(params, xb.validTime(), outerGeometryData, outerVars),
     params_(params),
     activeVars_(params.mandatoryActiveVars()),
