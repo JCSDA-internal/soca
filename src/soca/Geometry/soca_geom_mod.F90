@@ -35,7 +35,7 @@ use time_interp_external2_mod, only : time_interp_external_init
 use time_manager_mod, only: time_type
 
 ! soca modules
-use soca_fields_metadata_mod, only : soca_fields_metadata
+use soca_fields_metadata_mod, only : soca_fields_metadata, soca_field_metadata
 use soca_utils, only: write2pe
 
 implicit none
@@ -333,6 +333,10 @@ subroutine soca_geom_init_fieldset(self, f_conf, gen)
   real(kind=kind_real), pointer :: aFieldData(:,:)
   real(kind=kind_real), allocatable, target :: fieldData(:,:), fieldDataVars(:,:,:)  ! target for soca_io pointer assoc
 
+  ! layer thickness for the geometry iterator
+  type(soca_field_metadata) :: thick_meta
+  real(kind=kind_real), allocatable, target :: thick(:,:,:)  ! target for soca_io pointer assoc
+
 
   ! some fields always have to be generated because they are dependant on the PE layout
   ! -----------------------------------------------------------------------------------------------
@@ -449,6 +453,26 @@ subroutine soca_geom_init_fieldset(self, f_conf, gen)
       call aField%halo_exchange()
     end do
   endif
+
+  ! optional layer thickness (m), used by the geometry iterator
+  if (f_conf%has("layer thickness file")) then
+    call f_conf%get_or_die("layer thickness file", str)
+    thick_meta = self%fields_metadata%get("sea_water_cell_thickness")
+    allocate(thick(self%isd:self%ied, self%jsd:self%jed, self%nzo))
+    thick = 0.0_kind_real
+    call greader%init(self%Domain%mpp_domain, str)
+    call greader%enqueue(thick_meta%io_name, thick)
+    call greader%commit()
+    aField = self%functionspace%create_field(name='layer_thickness', kind=atlas_real(kind_real), levels=self%nzo)
+    call self%fieldset%add(aField)
+    call aField%data(aFieldData)
+    do j=self%jsc,self%jec
+      do i=self%isc,self%iec
+        aFieldData(:, self%atlas_ij2idx(i,j)) = thick(i,j,:)
+      end do
+    end do
+    call aField%halo_exchange()
+  end if
 
   ! done, cleanup
   call fArea%final()
