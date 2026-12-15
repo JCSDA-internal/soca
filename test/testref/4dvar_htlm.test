@@ -1,24 +1,24 @@
 CostJo   : Nonlinear Jo(SeaSufaceTemp) = 7.5730511610415647e+02, nobs = 90, Jo/n = 8.4145012900461822e+00, err = 3.7274007248048607e-01
 CostJb   : Nonlinear Jb = 0.0000000000000000e+00
 CostFunction: Nonlinear J = 7.5730511610415647e+02
-RPCGMinimizer: reduction in residual norm = 7.0252537966066675e-02
+RPCGMinimizer: reduction in residual norm = 7.7116159975579579e-02
 CostFunction::addIncrement: Analysis: 
   Valid time: 2018-04-15T00:00:00Z
-             sea_water_salinity   min=10.7210460395083924   max=40.4416591897031168   mean=34.5435253751173050
+             sea_water_salinity   min=10.7210460395083924   max=40.4416591897031168   mean=34.5435346387315150
     eastward_sea_water_velocity   min=-0.8581693992488438   max=0.7000954286848975   mean=-0.0002411941155065
    northward_sea_water_velocity   min=-0.7661101215480253   max=1.4377766409421606   mean=0.0020193957336148
-sea_water_potential_temperature   min=-1.8883899372702533   max=31.7004645720658580   mean=6.0180367925068863
- sea_surface_height_above_geoid   min=-1.9243847576461144   max=0.9494771375433039   mean=-0.2783034507347121
+sea_water_potential_temperature   min=-1.8883899372702533   max=31.7004645720658580   mean=6.0178061396701867
+ sea_surface_height_above_geoid   min=-1.9243789756636442   max=0.9499761981895767   mean=-0.2783817498739783
        sea_water_cell_thickness   min=0.0009999999999977   max=1345.6400000000003274   mean=128.6280642064969300
     ocean_mixed_layer_thickness   min=2.2854716757984130   max=4593.1533423819937525   mean=192.4109073940401515
                 sea_water_depth   min=2.2854716757984130   max=5658.3057467114012979   mean=1200.5229536158342398
 Writing State:
   Valid time: 2018-04-15T00:00:00Z
-             sea_water_salinity   min=10.7210460395083924   max=40.4416591897031168   mean=34.5435253751173050
+             sea_water_salinity   min=10.7210460395083924   max=40.4416591897031168   mean=34.5435346387315150
     eastward_sea_water_velocity   min=-0.8581693992488438   max=0.7000954286848975   mean=-0.0002411941155065
    northward_sea_water_velocity   min=-0.7661101215480253   max=1.4377766409421606   mean=0.0020193957336148
-sea_water_potential_temperature   min=-1.8883899372702533   max=31.7004645720658580   mean=6.0180367925068863
- sea_surface_height_above_geoid   min=-1.9243847576461144   max=0.9494771375433039   mean=-0.2783034507347121
+sea_water_potential_temperature   min=-1.8883899372702533   max=31.7004645720658580   mean=6.0178061396701867
+ sea_surface_height_above_geoid   min=-1.9243789756636442   max=0.9499761981895767   mean=-0.2783817498739783
        sea_water_cell_thickness   min=0.0009999999999977   max=1345.6400000000003274   mean=128.6280642064969300
     ocean_mixed_layer_thickness   min=2.2854716757984130   max=4593.1533423819937525   mean=192.4109073940401515
                 sea_water_depth   min=2.2854716757984130   max=5658.3057467114012979   mean=1200.5229536158342398
@@ -42,6 +42,6 @@ sea_water_potential_temperature   min=-1.8878639735195450   max=31.8539272915280
        sea_water_cell_thickness   min=0.0009999999999977   max=1345.6399999999998727   mean=128.6278663998696459
     ocean_mixed_layer_thickness   min=2.2813122613174452   max=4593.1766477043038321   mean=190.6540394407822134
                 sea_water_depth   min=2.2813122613174452   max=5658.2956097892638354   mean=1210.8412365282720202
-CostJo   : Nonlinear Jo(SeaSufaceTemp) = 594.7570713215156957, nobs = 90, Jo/n = 6.6084119035723967, err = 0.3727400724804861
-CostJb   : Nonlinear Jb = 52.7362929029911527
-CostFunction: Nonlinear J = 647.4933642245068768
+CostJo   : Nonlinear Jo(SeaSufaceTemp) = 594.9392135083026005, nobs = 90, Jo/n = 6.6104357056478067, err = 0.3727400724804861
+CostJb   : Nonlinear Jb = 51.9742804985364941
+CostFunction: Nonlinear J = 646.9134940068390733
