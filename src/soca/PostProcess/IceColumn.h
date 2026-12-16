@@ -16,7 +16,8 @@
 namespace soca {
 namespace icecolumn {
 
-// Icepack constants
+// Icepack constants (icepack_parameters.F90). Icepack files named in the comments
+// of the kernel are in Icepack's columnphysics directory.
 constexpr double rhoi = 917.0;       // ice density (kg m-3)
 constexpr double rhos = 330.0;       // snow density (kg m-3)
 constexpr double rhow = 1026.0;      // sea water density (kg m-3)
@@ -28,8 +29,9 @@ constexpr double Tocnfrz = -1.8;     // freezing temperature used when a cell ho
 
 // -----------------------------------------------------------------------------
 
-/// Category bounds (m) as CICE computes them for kcatbound = 0: the lower bound
-/// of each category, then infinity (the thickest category is open).
+/// Category bounds (m) as CICE computes them for kcatbound = 0 (icepack_init_itd in
+/// icepack_itd.F90): the lower bound of each category, then infinity (the thickest
+/// category is open).
 std::vector<double> ciceCategoryBounds(int ncat);
 
 struct Config {
@@ -113,14 +115,17 @@ std::string invalid(const Column & col, const Config & cfg,
 // -----------------------------------------------------------------------------
 // Icepack formulas used for new ice
 
-/// Salinity (ppt) of layer `layer` (1 = top) of `nLayers`: icepack_salinity_profile.
+/// Salinity (ppt) of layer `layer` (1 = top) of `nLayers`: icepack_salinity_profile
+/// at the layer's mid-depth, as in icepack_init_salinity (icepack_therm_shared.F90).
 double newIceSalinity(int layer, int nLayers);
 
 /// Enthalpy (J m-3) of mush at temperature T (C) and bulk salinity S (ppt):
-/// icepack_enthalpy_mush.
+/// icepack_enthalpy_mush, with the liquid fraction of icepack_mushy_liquid_fraction
+/// (icepack_mushy_physics.F90).
 double enthalpyMush(double T, double S);
 
-/// Enthalpy (J m-3) of snow at temperature T (C), not above 0: icepack_enthalpy_snow.
+/// Enthalpy (J m-3) of snow at temperature T (C), not above 0: icepack_enthalpy_snow
+/// (icepack_mushy_physics.F90).
 double snowEnthalpy(double T);
 
 }  // namespace icecolumn

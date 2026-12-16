@@ -1,299 +1,146 @@
-# PostProcessIce: Sea-Ice Analysis Postprocessing for CICE Restarts
+# PostProcessIce: the sea-ice analysis increment in a CICE restart
 
-## Overview
+`PostProcessIce` applies the sea-ice concentration increment of the analysis to a
+per-category CICE restart, so that the model can start from it. CICE does no
+clean-up when it reads a restart, so what is written here has to be a state the
+model could have produced itself.
 
-`PostProcessIce` projects a SOCA sea-ice analysis (aggregated, single-category
-`sea_ice_area_fraction` / `sea_ice_thickness` / `sea_ice_snow_thickness`) onto a
-CICE per-category restart. It is the C++/atlas successor to the
-[`Soca2Cice`](../VariableChange/Soca2Cice/README.md) Fortran variable change.
+Thickness and snow depth increments are read by the applications but not applied yet.
 
-CICE represents sea ice with `ncat` thickness categories, each carrying its own
-`aicen` (area fraction), `vicen` (volume), `vsnon` (snow volume), surface
-temperature `Tsfcn`, per-layer enthalpy `qice00N`, per-layer salinity `sice00N`,
-per-layer snow enthalpy `qsno00N`, and melt-pond fields (`apnd`, `hpnd`,
-`ipnd`). SOCA's analysis only constrains the aggregates. PostProcessIce
-bridges the two while preserving the per-cat structure and keeping the CICE
-restart thermodynamically self-consistent enough that CICE will run from it
-without crashing on the first timestep.
+## What it guarantees
 
-## Workflow
+- **Increments only.** A cell whose increment is at or below `min increment` is
+  written exactly as it was read. A zero increment gives an identical restart.
+- **Ice that survives keeps its properties.** Only `aicen`, `vicen` and `vsnon`
+  change. Thickness, snow depth and every tracer of a category that still has ice
+  are untouched.
+- **Every per-category variable has a rule.** The list of variables comes from the
+  restart file. A per-category variable the code has no rule for stops the run
+  with its name; it is never passed through stale.
+- **Every changed cell is checked** before it is written (areas, sum of areas,
+  thickness inside its category, enthalpy and surface temperature in range, empty
+  categories in the empty state). A failure stops the run with the location.
+- **Land is written as 0**, as before. Non-zero input values on land are counted
+  in a warning.
 
-A single call:
+## Rules
 
-```cpp
-PostProcessIce ppIce(geom, config.getSubConfiguration("postprocess ice"));
-soca::State aggregateOut = ppIce.postprocess(analysis);
-```
+`Δa` is the concentration increment of the cell. An increment never does the
+opposite of its sign.
 
-does three things:
+**Δa < 0: remove the thinnest ice first.** The target is `max(0, Σaicen + Δa)`; a
+target below `min concentration` becomes 0. Area is taken from category 1 upward.
+A partly removed category has `aicen`, `vicen` and `vsnon` multiplied by one
+factor, so what remains has the same thickness, snow depth and tracers. An
+emptied category gets the empty state.
 
-1. **Read** the per-category CICE background restart at
-   `postprocess ice: cice restart: input:` into a `soca::State`. The
-   per-cat/per-(cat,layer) variable list (~115 names) is auto-injected from
-   `ncat / ice_lev / sno_lev`; the caller does not enumerate them.
-2. **Process** the per-cell pass below, mutating `pproc` (initialised from
-   `restart`) toward `analysis`.
-3. **Write** the postprocessed restart at `postprocess ice: cice restart:
-   output:` in **update mode**: the input file is the template, the writer
-   byte-copies it to the output path and overwrites only the variables SOCA
-   models. Roughly 40 CICE restart variables PostProcessIce does not touch
-   (dynamics state, tracers it doesn't analyse, etc.) pass through unchanged.
+> Category 1: area 0.04, 0.3 m. Category 2: area 0.30, 1.0 m. Δa = −0.10.
+> Category 1 is emptied. Category 2 gives the other 0.06 and is left with area
+> 0.24, still 1.0 m thick with the same snow depth.
 
-The returned `aggregateOut` State carries the `sea_ice_area_fraction`,
-`sea_ice_thickness`, and `sea_ice_snow_thickness` fields *actually written* to
-the restart (post ITD rebin, post freeboard, post bin clip). It is on
-`analysis`'s geometry and is built directly inside the per-cell pass; no
-diagnostics are attached to the working per-cat State, so the writer sees
-exactly the per-cat schema it expects. Standalone callers normally discard
-the aggregate; the `gdasapp` increment handler can use it to recover the
-effective ice analysis if needed.
+**Δa > 0: extend the thinnest ice, or create new ice.** The target is
+`min(1, Σaicen + Δa)`. Look at the thinnest category that has ice:
 
-PostProcessIce does **not** write ocean variables. It reads one, the analysis
-surface `sea_water_potential_temperature`, and only when `max sst for ice` is
-set. Any surface-ocean adjustment on ice removal (e.g. warming SST toward
-freezing when ice2noice) is the DA increment generator's job, not the restart
-writer's.
+- If it is category 1, or not thicker than `max thickness of added ice`, it covers
+  more of the cell: `aicen`, `vicen` and `vsnon` are multiplied by one factor.
+- Otherwise new ice is created in category 1 at `new ice thickness`.
 
-## Per-cell pass
+> Category 2: area 0.30, 1.0 m of ice, 0.10 m of snow. Category 4: area 0.50,
+> 3.0 m. Δa = +0.05. The thinnest ice is 1.0 m, below the limit of 1.39 m, so
+> category 2 grows to area 0.35 at the same thickness and snow depth. Cell volume
+> +0.05 m.
+>
+> Only category 4: area 0.50, 3.0 m. Δa = +0.05. The thinnest ice is above the
+> limit, so category 1 gets new ice: area 0.05, 0.2 m. Cell volume +0.01 m.
+> Extending the 3 m ice instead would add +0.15 m.
 
-Before the pass, if `max sst for ice` is set, the analysis aice is set to 0 in
-every ocean cell whose analysis top-level `sea_water_potential_temperature`
-(degC) is above it. Those cells then take the ICE2NOICE path. The log reports
-the number of cells, the summed concentration removed and the warmest SST.
+With `max thickness of added ice: 0`, added area always goes to category 1.
 
-For each owned cell:
+**Empty state.** The values the model keeps in categories without ice are read from
+the restart before anything is changed (they depend on the model configuration;
+the snow grain radius, for example). `Tsfcn` of an empty category holds the
+freezing temperature of the cell, which is where the code takes it from.
 
-1. **Clamp** analysis bounds (`a_aice` to `[0, 1]`; `a_hice`, `a_hsno` to
-   `[0, inf)`). Drop near-zero analysis aice cells below `min aice output`
-   (prevents the rebin from leaving thick-ice-on-edge artifacts).
+**New ice.**
 
-2. **Classify** by `(ai_bg, ai_an)`:
-   - **LAND** (mask=0): always zero per-cat output.
-   - **ICE2NOICE** (`ai_an ~ 0`, `ai_bg > 0`): zero per-cat output.
-   - **Background remnants** (`0 < ai_bg < low concentration.min background
-     aice`, default 1e-3): treated as ice-free background. Where the analysis
-     has ice they are seeded as NOICE2ICE below, without using the remnant's
-     analysis thickness or snow; otherwise they are removed. They are never
-     used as donors.
-   - **NOICE2ICE** (`ai_bg ~ 0`, `ai_an > 0`): seed all area in cat 0; set
-     volume target from analysis hice if positive, else from the KDTree
-     donor mean hice, else from `min new ice thickness * ai_an`; the seed
-     thickness is capped at `max new ice thickness` (default 5 m).
-   - **ICE2ICE**: the volume target depends on `concentration increment`
-     (`h_bg`, `V_bg` = background restart thickness and volume):
-     - `keep thickness` (default): alpha-rescale per-cat aicen and vicen by
-       `ai_an / ai_bg`; target `analysis.hice * ai_an`.
-     - `keep volume`: same seed; target `V_bg + ai_an * (analysis.hice - h_bg)`,
-       i.e. the background volume when the DA leaves thickness unchanged.
+| Variable | Value |
+|---|---|
+| `Tsfcn` | freezing temperature of the cell, not above −1.8 °C |
+| `sice00k` | Icepack's initial salinity profile (0.27 ppt at the top to 3.2 ppt at the bottom for 7 layers) |
+| `qice00k` | mushy enthalpy of the layer at that temperature and salinity |
+| `alvl`, `vlvl` | 1 (level ice) |
+| `iage`, `apnd`, `hpnd`, `ipnd`, `smliq00k` | 0 |
+| `qsno00k` | the model's value on snow-free ice; with `new ice snow ratio` above 0, snow at the same temperature |
+| `smice00k`, `rhos00k`, `rsnw00k` | the empty values, which are the model's new-snow values |
 
-     When `analysis variables` lists `sea_ice_volume`, both give the
-     analysed volume.
-
-     Then, where `min(ai_bg, ai_an) < low concentration.max aice`, the
-     target thickness is capped at `low concentration.max thickness`
-     (default 5 m where aice < 0.01).
-
-3. **ITD rebin** (`itd.rebin: true`, default): solve for `(aicen, vicen)`
-   such that `aicen[k] == 0` or `hicat[k] <= vicen[k]/aicen[k] <= hicat[k+1]`
-   for every category, while hitting both `Sum(aicen) = a_aice` and
-   `Sum(vicen) = vtot_target`. A volume change is shared by scaling every
-   category's thickness by one factor (ITD shape kept), and the open top
-   category's upper bound used by the rebin is capped at
-   `max(2 x its lower edge, its current thickness)`, so the top category
-   cannot ratchet toward a large top bound such as 1000 m. See
-   [`IcePhysics.h`](IcePhysics.h) `adjustThicknessCategories` for the
-   algorithm.
-
-4. **Snow distribution**: take the cell-mean snow thickness target from
-   analysis hsno (or fall back to background cell-mean), clamp to
-   `[min snow thickness, max snow thickness]`, and distribute per
-   category proportional to `aicen` (so all surviving cats have the same
-   per-area snow depth, matching the standard SOCA convention).
-
-5. **Freeboard enforcement** (`freeboard.enforce: true`, off by default):
-   require `rho_ice*hi + rho_snow*hs <= rho_ocean*(hi + hs)` per category.
-   First redistribute snow off flooded cats onto cats with headroom; if any
-   cat remains negative-freeboard, grow its ice volume to lift the snow-ice
-   interface back to sea level.
-
-6. **Per-cat bin clip**: defence in depth. Even though the ITD rebin
-   should leave every populated cat with `hi = vicen/aicen` inside
-   `[hicat[k] + dhi_min, hicat[k+1] - dhi_min]`, edge effects (rebin
-   failure on an infeasible target, freeboard ice growth pushing a
-   cat above its bin) can leave `hi` slightly out of bin. The final
-   clip clamps each populated cat's `hi` back into its bin by
-   adjusting `vicen[k] = aicen[k] * h_clipped`; `aicen[k]` is left
-   alone so `Σaicen` is preserved. Loses a small amount of mass per
-   clipped cat; in exchange the restart is guaranteed CICE-readable
-   (CICE's `linear_itd` aborts on any out-of-bin per-cat thickness).
-   The log line `per-cat bin clip fired on X slots; max |dh| = Y m`
-   reports how often this fires.
-
-7. **Aggregate diagnostics**: compute the cell totals
-   `sea_ice_area_fraction`, `sea_ice_thickness`, `sea_ice_snow_thickness`
-   that go into the returned State.
-
-## Thermo / pond pass
-
-After the per-cell pass, the per-layer thermo and melt-pond fields are
-updated in place:
-
-- On cats that lost ice (LAND, ICE2NOICE, rebin-emptied):
-  zero `Tsfcn`, all `qice`, all `sice`, all `qsno`, all pond fields.
-  Avoids leaving stale background values on empty slots.
-
-- On cats with ice:
-  - `thermo.clamp Tsfc: true` (default): clamp `Tsfcn` to
-    `[min Tsfc, max Tsfc]`.
-  - `thermo.update snow thermo: true` (default): rebuild
-    `qsno = snowEnthalpy(Tsfcn)` on cats with snow (so qsno is consistent
-    with the prevailing surface temperature, not whatever stale background
-    value happened to be there) and zero it on cats without snow.
-  - `thermo.cap surface ice enthalpy: false` (default): when on, cap the
-    top ice layer enthalpy (`qice001`) by `iceEnthalpyBL99(Tsfcn, sice)`.
-    Off by default because the top-layer midpoint is normally warmer than
-    the surface: in winter the cap cools the top layer to the surface
-    temperature on almost every category, and cycling it adds cold content
-    (and ice growth) every cycle.
-
-- On cats where the snow distribution actually modified `vsnon` and
-  `thermo.reset ponds: true` (default): zero `apnd` and `hpnd` (the new
-  snow load is inconsistent with the bg pond state). `ipnd` (refrozen-lid
-  thickness) is preserved.
-
-## New-ice seeding (`thermo.seed new ice: true`, default)
-
-For every (jnode, cat) slot that transitioned from `bg_aicen=0` to
-`new_aicen>0`, SOCA needs per-layer thermo on a slot CICE never wrote.
-PostProcessIce:
-
-1. Picks a donor cell from the global lat/lon KDTree of cells that carry
-   any ice within `thermo.seed search neighbors` (default 64) nearest
-   neighbours. The donor sits in the same `donorCache` built once at the
-   top of `runPostprocess` via a sparse halo exchange, so this step is
-   purely local.
-2. Seeds `Tsfcn` from the donor's area-weighted mean Tsfc, clamped to
-   `[min Tsfc, max Tsfc]`, and `qsno = snowEnthalpy(Tsfcn)`.
-3. Synthesizes sub-surface `sice` from the CICE5/CICE6 BZ99 layer profile
-   and `qice` from `iceEnthalpyBL99(Tfrz - Tice_seed_offset, sice)`. The
-   sub-surface `qice` is *not* seeded from the surface temperature: that
-   would give qice values several MJ/m^3 too warm.
-4. Falls back to Tfrz when no donor with ice is found within K (logged as a
-   warning).
+This is consolidated ice. It is deliberately not the frazil that Icepack's
+`add_new_ice` creates under mushy thermodynamics (sea surface salinity less 3 ppt,
+75% liquid), which needs about 3.5 times less heat to melt.
 
 ## Configuration
 
-The full schema (showing defaults):
-
 ```yaml
 postprocess ice:
-
-  # Required: CICE category and layer counts.
-  ncat: 5
-  ice_lev: 7
-  sno_lev: 1
-
-  # Required: I/O paths.
   cice restart:
-    input:  /path/to/cice_background.res.nc   # also the update-mode template
-    output: /path/to/cice_postprocessed.res.nc
-
-  # Cells with analysis aice below this threshold are treated as no-ice in
-  # the output (all per-cat fields zeroed). Set to 0 to disable.
-  min aice output: 1.0e-4
-
-  # Cell-mean new-ice thickness used for the rebin's volume target when an
-  # noice->ice cell has no analysis hice and no donor with ice is found.
-  min new ice thickness: 0.1
-  max new ice thickness: 5.0                   # 0 disables the cap
-
-  # How ICE2ICE cells set their volume when the analysis changes the
-  # concentration: keep thickness (default) | keep volume.
-  concentration increment: keep thickness
-  low concentration:
-    min background aice: 1.0e-3                # 0 disables the cutoff
-    max aice: 0.01                             # 0 disables the cap
-    max thickness: 5.0                         # m, per ice area
-
-  # Optional, unset = off. Remove the analysis ice where the analysis
-  # top-level sea_water_potential_temperature (degC) is above this value.
-  # Needs that variable in the analysis state.
-  # max sst for ice: 10.0
-
-  # Which ice analysis fields are actually produced by the DA. Required:
-  # sea_ice_area_fraction. For ice volume, list one of
-  # `sea_ice_thickness` (per-ice-area, m) or `sea_ice_volume`
-  # (per-cell-area, m); for snow, similarly. Missing pairs fall back to bg.
-  analysis variables:
-  - sea_ice_area_fraction
-  - sea_ice_thickness
-  - sea_ice_snow_thickness
-
-  itd:
-    rebin: true                                # default
-    # REQUIRED: model-specific. Example for ncat=5:
-    #   CICE6 GFSv17: [0.0, 0.64, 1.39, 2.47, 4.57, 1000.0]
-    # Length must equal ncat+1. No default -- a mismatch between this and
-    # the receiving CICE binary silently produces a restart that CICE
-    # refuses to read in linear_itd.
-    category bounds: [0.0, 0.64, 1.39, 2.47, 4.57, 1000.0]
-    min thickness gap: 0.01                    # numerical robustness, m
-
-  snow:
-    min snow thickness: 0.0                    # per-ice-area, m
-    max snow thickness: 5.0                    # per-ice-area, m
-
-  freeboard:
-    enforce: false                             # off by default
-
-  thermo:
-    clamp Tsfc: true
-    update snow thermo: true
-    cap surface ice enthalpy: false
-    reset ponds: true
-    seed new ice: true
-    seed search neighbors: 64
-    max Tsfc: -1.0
-    min Tsfc: -100.0
+    input:  iced.2018-04-15-00000.nc     # restart of the background
+    output: iced.analysis.nc
+  # everything below is optional; the values shown are the defaults
+  min increment: 1.0e-6                  # increments at or below this are not applied
+  min concentration: 1.0e-4              # a smaller total concentration becomes open water
+  new ice thickness: 0.2                 # m, must lie in category 1
+  new ice snow ratio: 0.0                # snow depth / ice thickness on new ice
+  max thickness of added ice: 1.39       # m
+  max snow to ice thickness ratio: 0.25  # limit for snow created here
+  # category bounds: [0, 0.6445072, 1.3914335, 2.4701794, 4.5672879]   # default: CICE's formula
+  # budget file: ice_postproc_budget.yml     # the report below, as a file
 ```
 
-`ncat`, `ice_lev`, `sno_lev`, the `cice restart: input/output` block,
-and `itd: category bounds` are required. Everything else has a default
-that matches the production GDAS configuration; you only need to set
-what differs.
+The number of categories and layers and the list of variables are read from the
+restart. Category bounds are computed with CICE's formula for `kcatbound = 0`;
+give `category bounds` only for a model that runs another setting, with all the
+digits the model uses. The run stops if an occupied category of the restart lies
+outside the bounds.
 
-The freeboard pass uses fixed densities from `icephysics::Constants`
-(`rho_ice = 917`, `rho_snow = 330`, `rho_ocean = 1025`, all in kg/m^3) -
-the CICE5/CICE6 defaults. Making them configurable would let users write
-a restart inconsistent with CICE's own physics.
+Required in the restart: `aicen`, `vicen`, `vsnon`, `Tsfcn`, `qice00k`, `sice00k`,
+`qsno00k`. Handled when present: `iage`, `alvl`, `vlvl`, `apnd`, `hpnd`, `ipnd`,
+`smice00k`, `smliq00k`, `rhos00k`, `rsnw00k`. Each of them needs an entry in the
+fields metadata file. A new tracer needs one line in `makeTracers` (`IceColumn.cc`),
+one in `kFieldNames` (`PostProcessIce.cc`) and a metadata entry.
 
-## Standalone driver
+The increment must be read from file: an `increment` block without
+`read_from_file: 1` gives zeros.
 
-The standalone application `soca_postproc.x` (see [`Postproc.h`](../../mains/Postproc.h))
-reads `background` + `increment`, forms `analysis = bg + incr`, and calls
-`postprocess`. The standalone YAML adds top-level `geometry`, `background`,
-`increment` blocks alongside `postprocess ice`. Alternatively the user can
-provide an explicit `analysis` block to skip the bg+incr step.
+## Report
 
-`PostProcessIce` is also invoked per ensemble member from
-[`AnalysisPostproc.h`](../../mains/AnalysisPostproc.h) (`soca_ensanpproc.x`)
-and from `gdasapp`'s increment handler.
+Written to the log, the test log and `budget file`, for each hemisphere. In
+`soca_anpproc.x` the name of the budget file needs the member pattern, or all
+members write the same file.
 
-## Implementation notes
+```
+north:
+  cells modified: 78
+  categories emptied: 17
+  categories created: 0
+  area change, positive increments (1e3 km2): asked 0.312857, possible 0.312857, applied 0.252294
+  area change, negative increments (1e3 km2): asked -0.488222, possible -0.0307979, applied -0.0365253
+  change:
+    area (1e3 km2): {by category: [0.221074, -0.00474591, -0.000558498, -4.44967e-08, -5.16321e-09], total: 0.215769}
+    ice volume (km3): {by category: [...], total: 0.0786399}
+    snow volume (km3): {by category: [...], total: 0.0165204}
+    ice heat (EJ): {by category: [...], total: -0.0227564}
+    snow heat (EJ): {by category: [...], total: -0.00187199}
+  mean ice thickness (m): background 1.48212, change -2.03413e-05
+  mean snow depth (m): background 0.233058, change -2.84818e-06
+```
 
-- Per-cat reads / writes go through the `ppiCatViews` / `ppiCatLevViews`
-  helpers in `PostProcessIce.cc`, which gather atlas array views for the
-  expanded category fields. Field-name conventions
-  (`sea_ice_category<N>_*`, `sea_ice_category<N>_layer<L>_*`) come from
-  `fields_metadata.yml` and are auto-expanded by the `<CATEGORY>` and
-  `<LEVEL>` placeholders.
-- The global KDTree is built once at construction by all-gathering owned
-  `(lon, lat, gidx)` triples across all ranks. The sparse halo exchange
-  (`gatherDonorHalo`) then routes per-cat donor records through two
-  `comm.allToAll` rounds, so memory scales with the halo size, not the
-  global grid.
-- The pure column-physics helpers live in [`IcePhysics.h`](IcePhysics.h):
-  `adjustThicknessCategories` (ITD rebin), `enforceFreeboard`,
-  `iceEnthalpyBL99`, `siceLayerCice4` (BZ99 salinity profile),
-  `snowEnthalpy`. They have no atlas / MPI / yaml dependencies and are
-  exercised by `TestIcePhysics.cc`.
+The area change is given separately for the cells with a positive and with a
+negative increment:
+
+- **asked**: the sum of the increments;
+- **possible**: what is left of it when the concentration has to stay between 0
+  and 1 (no ice to remove, or the cell is full);
+- **applied**: what was changed. It differs from "possible" where a cell would end
+  below `min concentration`: no ice is added there, and a removal takes all the ice.
+
+In the example most of the negative increments fall on cells without ice, so
+little of what they ask can be removed.

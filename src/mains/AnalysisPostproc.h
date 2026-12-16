@@ -268,40 +268,21 @@ class AnalysisPostproc : public oops::Application {
     eckit::LocalConfiguration outputIncrConfig(fullConfig, "output increments");
     incs.write(outputIncrConfig);
 
-    // Postprocess analysis (for CICE restarts) if needed. Uses the C++/atlas
-    // PostProcessIce path: for each ensemble member, read the per-category
-    // CICE background restart, treat the recentered/inflated ensemble state
-    // as the analysis, run PostProcessIce, and write the resulting per-member
-    // CICE restart via PostProcessIce::writeRestart. Config paths carry a %mem%
-    // pattern that is substituted per member.
+    // Write the CICE restart of each member: PostProcessIce applies the member's
+    // increment to the member's background restart. The paths in `postprocess ice`
+    // carry `pattern` (e.g. "%mem%"), replaced by the member number.
     if (fullConfig.has("analysis postprocessing")) {
       const eckit::LocalConfiguration anPostprocConfig(fullConfig, "analysis postprocessing");
       const std::string pattern = anPostprocConfig.getString("pattern");
       const eckit::LocalConfiguration ppIceTemplate(anPostprocConfig, "postprocess ice");
       for (size_t iens = 0; iens < incs.local_ens_size(); ++iens) {
         const size_t ensMember = incs.local_ens()[iens];
-        oops::Log::info() << "Ensemble state " << ensMember << " :" << ens[iens] << std::endl;
-        for (size_t itime = 0; itime < ens.local_time_size(); ++itime) {
-          ens(itime, iens) += incs(itime, iens);
-        }
-        oops::Log::info() << "Ensemble state + increment " << ensMember << ":"
-                          << ens[iens] << std::endl;
-
-        // Per-member substitution of `pattern` (e.g. "%mem%") in the
-        // `postprocess ice` block. In practice the substitution only fires
-        // inside `cice restart: input:` and `cice restart: output:`, which
-        // are the only paths that vary per member; the rest of the block
-        // is shared.
         eckit::LocalConfiguration ppIceConfig(ppIceTemplate);
         util::seekAndReplace(ppIceConfig, pattern, ensMember+1, 0);
 
-        PostProcessIce ppIce(geometry.geometry(), ppIceConfig);
-        for (size_t itime = 0; itime < ens.local_time_size(); ++itime) {
-          // PostProcessIce::postprocess opens, processes, and writes the
-          // per-member CICE restart.
-          State result = ppIce.postprocess(ens(itime, iens).state());
-          oops::Log::info() << "Postprocessed ensemble state (ice) " << ensMember << ":"
-                            << result << std::endl;
+        const PostProcessIce ppIce(geometry.geometry(), ppIceConfig);
+        for (size_t itime = 0; itime < incs.local_time_size(); ++itime) {
+          ppIce.postprocess(incs(itime, iens).increment());
         }
       }
     }

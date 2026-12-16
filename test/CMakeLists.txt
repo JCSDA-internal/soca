@@ -82,6 +82,8 @@ set( soca_test_input
   testinput/obslocalizations.yml
   testinput/obsop_name_map.yml
   testinput/oceanSmoother.yml
+  testinput/postprocice.yml
+  testinput/postprocice_noop.yml
   testinput/parameters_bump_cor_nicas_scales.yml
   testinput/parameters_bump_cor_nicas.yml
   testinput/parameters_bump_cov.yml
@@ -95,11 +97,6 @@ set( soca_test_input
   testinput/varchange_ana2model.yml
   testinput/varchange_balance_TSSSH.yml
   testinput/varchange_balance.yml
-  testinput/soca2cice_new.yml
-  testinput/soca2cice_new_freeboard.yml
-  testinput/soca2cice_new_seed.yml
-  testinput/soca2cice_new_bgfallback.yml
-  testinput/soca2cice_new_keepvolume.yml
 )
 
 set( soca_test_ref
@@ -154,6 +151,8 @@ set( soca_test_ref
   testref/letkf_nodes.test
   testref/makeobs.test
   testref/oceanSmoother.test
+  testref/postprocice.test
+  testref/postprocice_noop.test
   testref/parameters_bump_cor_nicas_scales.test
   testref/parameters_bump_cor_nicas.test
   testref/parameters_bump_cov.test
@@ -161,11 +160,6 @@ set( soca_test_ref
   testref/setcorscales.test
   testref/sqrtvertloc.test
   testref/tlm_toolbox_linearization_error.test
-  testref/soca2cice_new.test
-  testref/soca2cice_new_freeboard.test
-  testref/soca2cice_new_seed.test
-  testref/soca2cice_new_bgfallback.test
-  testref/soca2cice_new_keepvolume.test
 )
 
 # Create directory for test input/output/reference and symlink all files
@@ -847,59 +841,66 @@ soca_add_test( NAME convertstate_soca2cice
               TEST_DEPENDS test_soca_gridgen
                            test_soca_3dvar )
 
-file(COPY ${CMAKE_CURRENT_BINARY_DIR}/data_static/72x35x25/restarts/iced.2018-04-15-00000.nc
-     DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data_generated/soca2cice_new/ )
-soca_add_test( NAME soca2cice_new
-              EXE  soca_postproc.x
-              MPI 2
-              NOTRAPFPE
-              TEST_DEPENDS test_soca_gridgen
-                           test_soca_3dvar )
+# Sea-ice post-processing: the 3DVar ice increment applied to the CICE restart
+soca_add_test( NAME postprocice
+               EXE  soca_postproc.x
+               MPI 2
+               NOTRAPFPE
+               TEST_DEPENDS test_soca_gridgen
+                            test_soca_3dvar )
 
-file(COPY ${CMAKE_CURRENT_BINARY_DIR}/data_static/72x35x25/restarts/iced.2018-04-15-00000.nc
-     DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data_generated/soca2cice_new_freeboard/ )
-soca_add_test( NAME soca2cice_new_freeboard
-              EXE  soca_postproc.x
-              MPI 2
-              NOTRAPFPE
-              TEST_DEPENDS test_soca_gridgen
-                           test_soca_3dvar )
+# ... with every increment below the threshold the restart comes back identical
+soca_add_test( NAME postprocice_noop
+               EXE  soca_postproc.x
+               MPI 2
+               NOTRAPFPE
+               TEST_DEPENDS test_soca_gridgen
+                            test_soca_3dvar )
+ecbuild_add_test(
+    TARGET test_soca_postprocice_noop_identical
+    COMMAND cmp
+    ARGS ${CMAKE_CURRENT_BINARY_DIR}/data_static/72x35x25/restarts/iced.2018-04-15-00000.nc
+         ${CMAKE_CURRENT_BINARY_DIR}/test_workdir/postprocice_noop/data_output/ice.postprocice_noop.nc
+    TEST_DEPENDS test_soca_postprocice_noop )
 
-file(COPY ${CMAKE_CURRENT_BINARY_DIR}/data_static/72x35x25/restarts/iced.2018-04-15-00000.nc
-     DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data_generated/soca2cice_new_seed/ )
-soca_add_test( NAME soca2cice_new_seed
-              EXE  soca_postproc.x
-              MPI 2
-              NOTRAPFPE
-              TEST_DEPENDS test_soca_gridgen
-                           test_soca_3dvar )
+# ... and judged by the independent checker (needs Python 3 with numpy and netCDF4)
+find_package( Python3 COMPONENTS Interpreter )
+set( SOCA_NO_PYTHON_NETCDF 1 )
+if( Python3_Interpreter_FOUND )
+  execute_process( COMMAND ${Python3_EXECUTABLE} -c "import numpy, netCDF4"
+                   RESULT_VARIABLE SOCA_NO_PYTHON_NETCDF OUTPUT_QUIET ERROR_QUIET )
+endif()
+if( SOCA_NO_PYTHON_NETCDF )
+  ecbuild_info( "soca: no Python 3 with numpy and netCDF4, the cice_restart_check tests are left out" )
+else()
+  set( CICE_RESTART_CHECK ${PROJECT_SOURCE_DIR}/tools/cice_restart_check.py )
+  set( POSTPROCICE_DIR ${CMAKE_CURRENT_BINARY_DIR}/test_workdir/postprocice )
+  ecbuild_add_test( TARGET test_soca_cice_restart_check_selftest
+                    COMMAND ${Python3_EXECUTABLE} ARGS ${CICE_RESTART_CHECK} selftest )
+  ecbuild_add_test( TARGET test_soca_postprocice_validate
+                    COMMAND ${Python3_EXECUTABLE}
+                    ARGS ${CICE_RESTART_CHECK} validate
+                         ${POSTPROCICE_DIR}/data_output/ice.postprocice.nc
+                    TEST_DEPENDS test_soca_postprocice )
+  ecbuild_add_test( TARGET test_soca_postprocice_budget
+                    COMMAND ${Python3_EXECUTABLE}
+                    ARGS ${CICE_RESTART_CHECK} budget
+                         ${CMAKE_CURRENT_BINARY_DIR}/data_static/72x35x25/restarts/iced.2018-04-15-00000.nc
+                         ${POSTPROCICE_DIR}/data_output/ice.postprocice.nc
+                         --increment
+                         ${CMAKE_CURRENT_BINARY_DIR}/data_generated/3dvar/ice.3dvar.iter1.incr.2018-04-15T00:00:00Z.nc
+                    TEST_DEPENDS test_soca_postprocice )
+  # a restart with the thickness and snow depth increments applied as well
+  ecbuild_add_test( TARGET test_soca_ensanpproc_validate
+                    COMMAND ${Python3_EXECUTABLE}
+                    ARGS ${CICE_RESTART_CHECK} validate
+                         ${CMAKE_CURRENT_BINARY_DIR}/data_generated/ensanpproc/mem.1/ice.ensanpproc.an.2018-04-15T00:00:00Z.nc
+                    TEST_DEPENDS test_soca_ensanpproc )
+endif()
 
-# bg-fallback variant: analysis has only sea_ice_area_fraction; hice and hsno
-# both fall back to background per-cell means. Exercises the new
-# `analysis variables` parameter in PostProcessIce.
-file(COPY ${CMAKE_CURRENT_BINARY_DIR}/data_static/72x35x25/restarts/iced.2018-04-15-00000.nc
-     DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data_generated/soca2cice_new_bgfallback/ )
-soca_add_test( NAME soca2cice_new_bgfallback
-              EXE  soca_postproc.x
-              MPI 2
-              NOTRAPFPE
-              TEST_DEPENDS test_soca_gridgen
-                           test_soca_3dvar )
-
-# `concentration increment: keep volume` variant (default is keep thickness).
-file(COPY ${CMAKE_CURRENT_BINARY_DIR}/data_static/72x35x25/restarts/iced.2018-04-15-00000.nc
-     DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data_generated/soca2cice_new_keepvolume/ )
-soca_add_test( NAME soca2cice_new_keepvolume
-              EXE  soca_postproc.x
-              MPI 2
-              NOTRAPFPE
-              TEST_DEPENDS test_soca_gridgen
-                           test_soca_3dvar )
-
-# Pure-C++ unit test for the per-column ice physics helpers
-# (adjustThicknessCategories, enforceFreeboard). No YAML / MPI / Geometry needed.
-ecbuild_add_test( TARGET  test_soca_icephysics
-                  SOURCES executables/TestIcePhysics.cc
+# Unit test of the ice column kernel of the post-processing. No YAML, MPI or geometry.
+ecbuild_add_test( TARGET  test_soca_icecolumn
+                  SOURCES executables/TestIceColumn.cc
                   LIBS    soca )
 
 # Pure-C++ unit test for the vertical node levels and their hat functions
@@ -907,19 +908,3 @@ ecbuild_add_test( TARGET  test_soca_verticalnodes
                   SOURCES executables/TestVerticalNodes.cc
                   LIBS    soca )
 
-# Regression test: legacy Fortran Soca2Cice path vs new C++ PostProcessIce
-# path on the same inputs. Compares the two output CICE restarts and accepts
-# a small bounded number of differing cells (marginal-zone shuffle picks
-# different donors between the two implementations). The 5th argument is the
-# input CICE template -- the script also verifies that the variables soca does
-# not model are passed through byte-identically by the update-mode writer.
-ecbuild_add_test(
-    TARGET test_soca_postprocice_vs_soca2cice
-    COMMAND ${CMAKE_CURRENT_SOURCE_DIR}/postprocice_vs_soca2cice.sh
-    ARGS
-      ${CMAKE_CURRENT_BINARY_DIR}/test_workdir/convertstate_soca2cice/data_output/iced.2018-04-15-00000.nc
-      ${CMAKE_CURRENT_BINARY_DIR}/test_workdir/soca2cice_new/data_output/ice.cice_restart_postproc.an.2018-04-15T00:00:00Z.nc
-      1e-10
-      2
-      ${CMAKE_CURRENT_BINARY_DIR}/test_workdir/soca2cice_new/data_static/72x35x25/restarts/iced.2018-04-15-00000.nc
-    TEST_DEPENDS test_soca_convertstate_soca2cice test_soca_soca2cice_new )

@@ -1,0 +1,34 @@
+ Increment: 
+  Valid time: 2018-04-15T00:00:00Z
+ sea_ice_area_fraction   min=-0.0001291020478915   max=0.0006871776136695   mean=0.0000047064389425
+     sea_ice_thickness   min=0.0000000000000000   max=0.0000000000000000   mean=0.0000000000000000
+sea_ice_snow_thickness   min=0.0000000000000000   max=0.0000000000000000   mean=0.0000000000000000
+PostProcessIce budget:
+north:
+  cells modified: 78
+  categories emptied: 17
+  categories created: 0
+  area change, positive increments (1e3 km2): asked 0.312857, possible 0.312857, applied 0.252294
+  area change, negative increments (1e3 km2): asked -0.488222, possible -0.0307979, applied -0.0365253
+  change:
+    area (1e3 km2): {by category: [0.221074, -0.00474591, -0.000558498, -4.44967e-08, -5.16321e-09], total: 0.215769}
+    ice volume (km3): {by category: [0.0844744, -0.00486308, -0.00097123, -1.22436e-07, -3.89897e-08], total: 0.0786399}
+    snow volume (km3): {by category: [0.0177765, -0.00107318, -0.000182869, -1.6803e-08, -2.98925e-09], total: 0.0165204}
+    ice heat (EJ): {by category: [-0.0245728, 0.00151394, 0.000302398, 3.85889e-08, 1.20612e-08], total: -0.0227564}
+    snow heat (EJ): {by category: [-0.00201705, 0.000122356, 2.27064e-05, 1.99179e-09, 3.54804e-10], total: -0.00187199}
+  mean ice thickness (m): background 1.48212, change -2.03413e-05
+  mean snow depth (m): background 0.233058, change -2.84818e-06
+south:
+  cells modified: 80
+  categories emptied: 13
+  categories created: 9
+  area change, positive increments (1e3 km2): asked 1.2024, possible 1.2024, applied 1.02573
+  area change, negative increments (1e3 km2): asked -0.811553, possible -0.0141525, applied -0.0221153
+  change:
+    area (1e3 km2): {by category: [1.00378, -0.000163772, 0, 0, 0], total: 1.00362}
+    ice volume (km3): {by category: [0.284358, -0.000117487, 0, 0, 0], total: 0.28424}
+    snow volume (km3): {by category: [0.0348465, -1.41835e-05, 0, 0, 0], total: 0.0348323}
+    ice heat (EJ): {by category: [-0.0837751, 3.58111e-05, 0, 0, 0], total: -0.0837392}
+    snow heat (EJ): {by category: [-0.00398824, 1.59369e-06, 0, 0, 0], total: -0.00398665}
+  mean ice thickness (m): background 0.421617, change -4.52312e-05
+  mean snow depth (m): background 0.0568532, change -7.2377e-06

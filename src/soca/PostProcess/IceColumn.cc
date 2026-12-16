@@ -23,11 +23,13 @@ namespace {
 const double kInfinity = std::numeric_limits<double>::infinity();
 
 // The cell's freezing temperature, for Tsfcn of an emptied category and for new ice.
-// Icepack computes it from the sea surface salinity, which the restart does not
-// have, but the model keeps the result in Tsfcn of categories without ice (on a
-// production restart it equals the mushy liquidus of the surface salinity to
-// 1e-7 C). A cell with ice in every category gets Tocnfrz; that never reaches
-// new ice, which is only created when category 1 is empty.
+// Icepack computes it from the sea surface salinity (icepack_sea_freezing_temperature
+// in icepack_therm_shared.F90), and the model keeps the result in Tsfcn of categories
+// without ice (zap_small_areas in icepack_itd.F90; on a production restart it equals
+// the mushy liquidus of the surface salinity to 1e-7 C); it is read from there. A
+// cell with ice in every category has no such value and gets Tocnfrz. That reaches
+// Tsfcn of a category emptied in such a cell, but never new ice, which is only
+// created when category 1 is empty.
 double freezingTemperature(const Column & col, const std::vector<Tracer> & tracers) {
   for (size_t t = 0; t < tracers.size(); ++t) {
     if (tracers[t].newIceRule != NewIceRule::surfaceTemperature) continue;
@@ -54,8 +56,9 @@ void emptyCategory(Column & col, size_t n, const std::vector<Tracer> & tracers, 
 
 // New ice of concentration `area` in category 1: level, without ponds, at the
 // freezing temperature, with the salinity profile Icepack gives initial ice
-// (icepack_init_salinity). This is not the frazil of Icepack's add_new_ice, which
-// under mushy thermodynamics is 75% liquid at the sea surface salinity less 3 ppt.
+// (icepack_init_salinity). This is not the frazil of Icepack's add_new_ice
+// (icepack_therm_itd.F90), which under mushy thermodynamics is 75% liquid at the sea
+// surface salinity less 3 ppt.
 void seedCategory(Column & col, double area, const Config & cfg,
                   const std::vector<Tracer> & tracers, double Tf) {
   const double T = std::min(Tf, Tocnfrz);
@@ -76,7 +79,8 @@ void seedCategory(Column & col, double area, const Config & cfg,
   }
 }
 
-// Brine salinity (ppt) on the liquidus at temperature T: liquidus_brine_salinity_mush.
+// Brine salinity (ppt) on the liquidus at temperature T: liquidus_brine_salinity_mush
+// (icepack_mushy_physics.F90).
 double liquidusBrineSalinity(double T) {
   const double az1 = -18.48, bz1 = 0.0, az2 = -10.3085, bz2 = 62.4;
   const double Tbreak = -7.6362968855167352;
@@ -100,7 +104,7 @@ std::string at(const std::string & what, size_t n, double value) {
 // -----------------------------------------------------------------------------
 
 std::vector<double> ciceCategoryBounds(int ncat) {
-  // icepack_init_itd, kcatbound = 0
+  // icepack_init_itd (icepack_itd.F90), kcatbound = 0
   const double cc1 = 3.0 / ncat, cc2 = 15.0 * cc1, cc3 = 3.0;
   std::vector<double> bounds(ncat + 1, 0.0);
   for (int n = 1; n < ncat; ++n) {
@@ -157,11 +161,11 @@ std::vector<Tracer> makeTracers(const std::vector<std::string> & names) {
       t.newIceRule = NewIceRule::snowEnthalpy;
       t.newIceValue = -rhos * Lfresh;
     } else if (stem == "alvl" || stem == "vlvl") {
-      t.newIceValue = 1.0;                        // new ice is level
+      t.newIceValue = 1.0;                        // new ice is level, as in add_new_ice
     } else if (stem == "smice" || stem == "rhos" || stem == "rsnw") {
       t.newIceRule = NewIceRule::sameAsEmpty;
     } else if (stem != "iage" && stem != "apnd" && stem != "hpnd" && stem != "ipnd"
-               && stem != "smliq") {        // these are 0 on new ice
+               && stem != "smliq") {   // 0 on new ice; age and pond area as in add_new_ice
       throw std::invalid_argument("ice post-processing: no rule for restart variable " + name);
     }
     tracers.push_back(t);
@@ -237,7 +241,7 @@ bool applyIncrement(Column & col, double da, const Config & cfg,
     for (size_t n = 0; n < ncat && remove > 0.0; ++n) {
       if (col.aicen[n] == 0.0) continue;
       const double left = col.aicen[n] - remove;
-      if (left < puny) {
+      if (left < puny) {      // the model would remove it (zap_small_areas)
         remove -= col.aicen[n];
         emptyCategory(col, n, tracers, Tf);
       } else {
@@ -287,17 +291,17 @@ std::string invalid(const Column & col, const Config & cfg,
             || (tr.newIceRule == NewIceRule::snowEnthalpy && x == tr.newIceValue);
         if (!ok) return at(tr.name + " not reset in an empty category", n, x);
       }
-      continue;
-    }
-    if (!insideCategory(v / a, n, cfg)) return at("thickness outside its category", n, v / a);
-    for (size_t t = 0; t < tracers.size(); ++t) {
-      const double x = col.tracers[t][n];
-      const NewIceRule rule = tracers[t].newIceRule;
-      bool ok = std::isfinite(x);
-      if (rule == NewIceRule::surfaceTemperature) ok = x >= -100.0 && x <= 0.01;
-      if (rule == NewIceRule::iceEnthalpy) ok = x >= qiceMin && x < 0.0;
-      if (rule == NewIceRule::snowEnthalpy && s > 0.0) ok = x >= qsnoMin && x < 0.0;
-      if (!ok) return at(tracers[t].name + " out of range", n, x);
+    } else {
+      if (!insideCategory(v / a, n, cfg)) return at("thickness outside its category", n, v / a);
+      for (size_t t = 0; t < tracers.size(); ++t) {
+        const double x = col.tracers[t][n];
+        const NewIceRule rule = tracers[t].newIceRule;
+        bool ok = std::isfinite(x);
+        if (rule == NewIceRule::surfaceTemperature) ok = x >= -100.0 && x <= 0.01;
+        if (rule == NewIceRule::iceEnthalpy) ok = x >= qiceMin && x < 0.0;
+        if (rule == NewIceRule::snowEnthalpy && s > 0.0) ok = x >= qsnoMin && x < 0.0;
+        if (!ok) return at(tracers[t].name + " out of range", n, x);
+      }
     }
   }
   if (!(total <= 1.0 + 1.0e-12)) return "sum of aicen above 1 (" + std::to_string(total) + ")";
@@ -307,6 +311,7 @@ std::string invalid(const Column & col, const Config & cfg,
 // -----------------------------------------------------------------------------
 
 double newIceSalinity(int layer, int nLayers) {
+  // saltmax from icepack_parameters.F90, nsal and msal from icepack_salinity_profile
   const double saltmax = 3.2, nsal = 0.407, msal = 0.573, pi = 3.14159265358979323846;
   const double zn = (layer - 0.5) / nLayers;
   return 0.5 * saltmax * (1.0 - std::cos(pi * std::pow(zn, nsal / (msal + zn))));
