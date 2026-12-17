@@ -47,8 +47,8 @@ namespace soca {
 ///   geometry needed by MOM6 IAU, optional zeroing of specified variables and
 ///   optional precision adjustment. If there's no inflation, all ensemble members
 ///   see the same recentering increment.
-/// - ensemble of recentered states for CICE restarts: ensemble member + recentering
-///   increment, postprocessed with Soca2Cice variable change.
+/// - CICE restart of each ensemble member: the member's final increment applied to
+///   its background restart by PostProcessIce.
 /// - saves final increments and optionally ensemble mean/variance statistics
 /// The states are processed in parallel, with each MPI task handling a subset of
 /// ensemble members.
