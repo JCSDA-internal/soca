@@ -54,28 +54,37 @@ void emptyCategory(Column & col, size_t n, const std::vector<Tracer> & tracers, 
   }
 }
 
-// New ice of concentration `area` in category 1: level, without ponds, at the
-// freezing temperature, with the salinity profile Icepack gives initial ice
-// (icepack_init_salinity). This is not the frazil of Icepack's add_new_ice
+// The value of a tracer on new ice at temperature T, with or without snow. For a
+// snow tracer this is also its value when ice gets its first snow or loses its last.
+double newIceValue(const Tracer & tr, double T, bool hasSnow) {
+  switch (tr.newIceRule) {
+    case NewIceRule::sameAsEmpty:        return tr.emptyValue;
+    case NewIceRule::surfaceTemperature: return T;
+    case NewIceRule::iceEnthalpy:        return enthalpyMush(T, tr.newIceSalinity);
+    case NewIceRule::snowEnthalpy:       return hasSnow ? snowEnthalpy(T) : tr.newIceValue;
+    default:                             return tr.newIceValue;     // NewIceRule::constant
+  }
+}
+
+// New ice of concentration `area`, `thickness` thick under snow of depth `snowDepth`,
+// in the category of that thickness, which must be empty: level, without ponds, at
+// the freezing temperature `Tf` but not warmer than Tocnfrz, with the salinity
+// profile Icepack gives initial ice (icepack_init_salinity). The limit matters in
+// brackish water, where the freezing temperature is close to 0 C and ice of this
+// salinity would be mostly liquid. This is not the frazil of Icepack's add_new_ice
 // (icepack_therm_itd.F90), which under mushy thermodynamics is 75% liquid at the sea
 // surface salinity less 3 ppt.
-void seedCategory(Column & col, double area, const Config & cfg,
-                  const std::vector<Tracer> & tracers, double Tf) {
+void seedCategory(Column & col, double area, double thickness, double snowDepth,
+                  const std::vector<double> & bounds, const std::vector<Tracer> & tracers,
+                  double Tf) {
   const double T = std::min(Tf, Tocnfrz);
-  col.aicen[0] = area;
-  col.vicen[0] = area * cfg.newIceThickness;
-  col.vsnon[0] = col.vicen[0] * cfg.newIceSnowRatio;
-  const bool hasSnow = col.vsnon[0] > 0.0;
+  size_t n = 0;
+  while (thickness > bounds[n + 1]) ++n;      // the last bound is infinity
+  col.aicen[n] = area;
+  col.vicen[n] = area * thickness;
+  col.vsnon[n] = area * snowDepth;
   for (size_t t = 0; t < tracers.size(); ++t) {
-    const Tracer & tr = tracers[t];
-    double & x = col.tracers[t][0];
-    switch (tr.newIceRule) {
-      case NewIceRule::constant:           x = tr.newIceValue; break;
-      case NewIceRule::sameAsEmpty:        x = tr.emptyValue; break;
-      case NewIceRule::surfaceTemperature: x = T; break;
-      case NewIceRule::iceEnthalpy:        x = enthalpyMush(T, tr.newIceSalinity); break;
-      case NewIceRule::snowEnthalpy:       x = hasSnow ? snowEnthalpy(T) : tr.newIceValue;
-    }
+    col.tracers[t][n] = newIceValue(tracers[t], T, snowDepth > 0.0);
   }
 }
 
@@ -132,6 +141,7 @@ void Config::check() const {
           "new ice thickness must lie in category 1");
   require(newIceSnowRatio >= 0.0 && newIceSnowRatio <= maxSnowRatio,
           "new ice snow ratio must lie between 0 and max snow to ice thickness ratio");
+  require(maxThicknessFactor >= 1.0, "max thickness factor must not be below 1");
 }
 
 // -----------------------------------------------------------------------------
@@ -160,12 +170,16 @@ std::vector<Tracer> makeTracers(const std::vector<std::string> & names) {
     } else if (stem == "qsno") {
       t.newIceRule = NewIceRule::snowEnthalpy;
       t.newIceValue = -rhos * Lfresh;
+      t.ofSnow = true;
     } else if (stem == "alvl" || stem == "vlvl") {
       t.newIceValue = 1.0;                        // new ice is level, as in add_new_ice
     } else if (stem == "smice" || stem == "rhos" || stem == "rsnw") {
       t.newIceRule = NewIceRule::sameAsEmpty;
-    } else if (stem != "iage" && stem != "apnd" && stem != "hpnd" && stem != "ipnd"
-               && stem != "smliq") {   // 0 on new ice; age and pond area as in add_new_ice
+      t.ofSnow = true;
+    } else if (stem == "smliq") {
+      t.ofSnow = true;                            // 0 on new ice and on new snow
+    } else if (stem != "iage" && stem != "apnd" && stem != "hpnd" && stem != "ipnd") {
+      // those four are 0 on new ice; age and pond area as in add_new_ice
       throw std::invalid_argument("ice post-processing: no rule for restart variable " + name);
     }
     tracers.push_back(t);
@@ -224,8 +238,89 @@ void RestartScan::finish(std::vector<Tracer> & tracers) const {
 
 // -----------------------------------------------------------------------------
 
-bool applyIncrement(Column & col, double da, const Config & cfg,
-                    const std::vector<Tracer> & tracers) {
+namespace {
+
+// Thickness increment `dh` of the mean thickness over the ice. The categories with
+// an upper bound get thicker or thinner by one factor, which moves their mean
+// thickness by `dh`. The open category, which no bound would stop, changes by `dh`
+// itself. The mean thickness of the cell then moves by `dh`, unless a limit is
+// reached: no category changes by more than the factor Config::maxThicknessFactor,
+// and none leaves the bounds of its category (ice is not moved to another category,
+// which would mix its tracers with the ice there). Areas, snow and tracers stay as
+// they are (enthalpy and salinity are per unit volume). Returns the change of volume.
+double changeThickness(Column & col, double dh, const Config & cfg) {
+  const size_t ncat = col.aicen.size();
+  const double area = std::accumulate(col.aicen.begin(), col.aicen.end(), 0.0);
+  if (std::abs(dh) <= cfg.minIncrement || area <= 0.0) return 0.0;
+  auto limited = [&cfg](double factor) {
+    return std::min(cfg.maxThicknessFactor, std::max(1.0 / cfg.maxThicknessFactor, factor));
+  };
+  double boundedArea = 0.0, boundedVolume = 0.0;
+  for (size_t n = 0; n < ncat; ++n) {
+    if (std::isfinite(cfg.bounds[n + 1])) {
+      boundedArea += col.aicen[n];
+      boundedVolume += col.vicen[n];
+    }
+  }
+  const double boundedFactor =
+      boundedVolume > 0.0 ? limited((boundedVolume + dh * boundedArea) / boundedVolume) : 1.0;
+  double change = 0.0;
+  for (size_t n = 0; n < ncat; ++n) {
+    if (col.aicen[n] == 0.0) continue;
+    const double before = col.vicen[n];
+    const double factor = std::isfinite(cfg.bounds[n + 1])
+        ? boundedFactor : limited((before + dh * col.aicen[n]) / before);
+    // never the opposite of the increment's sign, also for ice lying on a bound
+    const double after = dh > 0.0
+        ? std::max(before, std::min(before * factor, cfg.bounds[n + 1] * col.aicen[n]))
+        : std::min(before, std::max(before * factor, cfg.bounds[n] * col.aicen[n]));
+    col.vicen[n] = after;
+    change += after - before;
+  }
+  return change;
+}
+
+// Snow depth increment `dhs` of the mean snow depth over the ice. The snow volume of
+// every category is multiplied by one factor, so the snow stays distributed over the
+// categories as it was. Added snow stops at Config::maxSnowRatio times the ice
+// thickness of the category (the model floods deeper snow into ice, flood_ice in
+// icepack_therm_mushy.F90); snow that is deeper already is left alone. Where the
+// cell has ice but no snow at all, every category gets snow of depth `dhs`, with the
+// same limit. Snow tracers are only set where a category gets its first snow or
+// loses its last. Returns the change of volume.
+double changeSnow(Column & col, double dhs, const Config & cfg,
+                  const std::vector<Tracer> & tracers) {
+  const double area = std::accumulate(col.aicen.begin(), col.aicen.end(), 0.0);
+  if (std::abs(dhs) <= cfg.minIncrement || area <= 0.0) return 0.0;
+  const double mean = std::accumulate(col.vsnon.begin(), col.vsnon.end(), 0.0) / area;
+  const double factor = mean > 0.0 ? std::max(0.0, (mean + dhs) / mean) : 0.0;
+  double change = 0.0;
+  for (size_t n = 0; n < col.aicen.size(); ++n) {
+    if (col.aicen[n] == 0.0) continue;
+    const double before = col.vsnon[n];
+    const double limit = std::max(before, cfg.maxSnowRatio * col.vicen[n]);
+    const double asked = mean > 0.0 ? before * factor : std::max(0.0, dhs) * col.aicen[n];
+    const double after = std::min(asked, limit);
+    col.vsnon[n] = after;
+    change += after - before;
+    const bool hadSnow = before > 0.0, hasSnow = after > 0.0;
+    if (hadSnow != hasSnow) {
+      // the category got its first snow or lost its last. First snow is at 0 C, as
+      // the model's snowfall ("Add new snowfall at top surface" in
+      // icepack_therm_vertical.F90); snow-free ice holds the same enthalpy
+      for (size_t t = 0; t < tracers.size(); ++t) {
+        if (tracers[t].ofSnow) col.tracers[t][n] = newIceValue(tracers[t], 0.0, hasSnow);
+      }
+    }
+  }
+  return change;
+}
+
+// Concentration increment. Returns false, with the column untouched, when there
+// is nothing to apply.
+bool changeConcentration(Column & col, const Increment & incr, const Config & cfg,
+                         const std::vector<Tracer> & tracers) {
+  const double da = incr.concentration;
   if (std::abs(da) <= cfg.minIncrement) return false;
   const size_t ncat = col.aicen.size();
   const double total = std::accumulate(col.aicen.begin(), col.aicen.end(), 0.0);
@@ -252,20 +347,42 @@ bool applyIncrement(Column & col, double da, const Config & cfg,
     return true;
   }
 
-  // Add area to the thinnest ice of the cell, with its thickness, snow depth and
-  // tracers. Ice of category 2 and up thicker than the limit is not extended:
-  // new ice is created in category 1 instead.
+  // Add area: to the thinnest ice of the cell, or as new ice.
   const double target = std::min(1.0, total + da);
   const double add = target - total;
   if (target < cfg.minConcentration || add < puny) return false;
   size_t n = 0;
   while (n < ncat && col.aicen[n] == 0.0) ++n;
-  if (n < ncat && (n == 0 || col.vicen[n] <= cfg.maxAddedIceThickness * col.aicen[n])) {
+  if (n == ncat) {
+    // no ice in the cell: new ice with the thickness and snow depth of the increment,
+    // inside the limits for new and added ice
+    const double thickness = std::max(cfg.newIceThickness,
+                                      std::min(incr.thickness, cfg.maxAddedIceThickness));
+    const double snowDepth = std::max(cfg.newIceSnowRatio * thickness,
+                                      std::min(incr.snowDepth, cfg.maxSnowRatio * thickness));
+    seedCategory(col, add, thickness, snowDepth, cfg.bounds, tracers, Tf);
+  } else if (n == 0 || col.vicen[n] <= cfg.maxAddedIceThickness * col.aicen[n]) {
+    // the thinnest ice is in category 1 or thin enough: it covers more of the cell,
+    // with the same thickness, snow depth and tracers
     scaleCategory(col, n, (col.aicen[n] + add) / col.aicen[n]);
-    return true;
+  } else {
+    // the thinnest ice is too thick to extend: new ice in category 1, which is empty
+    seedCategory(col, add, cfg.newIceThickness, cfg.newIceSnowRatio * cfg.newIceThickness,
+                 cfg.bounds, tracers, Tf);
   }
-  seedCategory(col, add, cfg, tracers, Tf);
   return true;
+}
+
+}  // namespace
+
+Applied applyIncrement(Column & col, const Increment & incr, const Config & cfg,
+                       const std::vector<Tracer> & tracers) {
+  Applied applied;
+  applied.iceVolume = changeThickness(col, incr.thickness, cfg);
+  applied.snowVolume = changeSnow(col, incr.snowDepth, cfg, tracers);
+  applied.changed = changeConcentration(col, incr, cfg, tracers)
+                    || applied.iceVolume != 0.0 || applied.snowVolume != 0.0;
+  return applied;
 }
 
 // -----------------------------------------------------------------------------

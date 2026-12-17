@@ -38,10 +38,17 @@ struct Config {
   std::vector<double> bounds;            // ncat + 1 values, see ciceCategoryBounds
   double minIncrement = 1.0e-6;          // increments at or below this are not applied
   double minConcentration = 1.0e-4;      // a smaller total concentration becomes open water
-  double newIceThickness = 0.2;          // m, thickness of ice created in category 1
-  double newIceSnowRatio = 0.0;          // snow depth / ice thickness on created ice
-  double maxAddedIceThickness = 1.39;    // m, ice of category 2 and up gains area only if thinner
+  double newIceThickness = 0.2;          // m, thickness of ice created beside other ice. Ice
+                                         // created in a cell without ice has the thickness of
+                                         // the thickness increment, but not less than this
+  double newIceSnowRatio = 0.0;          // snow depth / ice thickness on created ice, with the
+                                         // snow depth increment in the same way
+  double maxAddedIceThickness = 1.39;    // m, ice of category 2 and up gains area only if
+                                         // thinner; ice is not created thicker than this,
+                                         // unless newIceThickness is larger
   double maxSnowRatio = 0.25;            // snow depth / ice thickness limit for created snow
+  double maxThicknessFactor = 1.4;       // a thickness increment changes the thickness of a
+                                         // category by this factor at most, up or down
 
   /// Throws std::invalid_argument when the values contradict each other.
   void check() const;
@@ -65,6 +72,8 @@ struct Tracer {
   double emptyValue = 0.0;          // value in a category without ice
   double newIceValue = 0.0;         // value on new ice (rule constant; snowEnthalpy: without snow)
   double newIceSalinity = 0.0;      // salinity of this layer on new ice (rule iceEnthalpy)
+  bool ofSnow = false;              // a property of the snow: set again when a category
+                                    // loses all its snow or gets its first snow
 };
 
 /// The name of a restart variable without its layer number: qice003 gives qice.
@@ -103,10 +112,26 @@ class RestartScan {
   std::vector<double> seen_;
 };
 
-/// Applies the concentration increment `da`. Returns false, with the column
-/// untouched, when there is nothing to apply.
-bool applyIncrement(Column & col, double da, const Config & cfg,
-                    const std::vector<Tracer> & tracers);
+/// The analysis increment of one cell.
+struct Increment {
+  double concentration = 0.0;   // ice concentration
+  double thickness = 0.0;       // mean ice thickness over the ice (m)
+  double snowDepth = 0.0;       // mean snow depth over the ice (m)
+};
+
+/// What applyIncrement did to a column. Volumes are per cell area (m).
+struct Applied {
+  bool changed = false;         // false: the column is untouched
+  double iceVolume = 0.0;       // change of ice volume by the thickness increment
+  double snowVolume = 0.0;      // change of snow volume by the snow depth increment
+};
+
+/// Applies the increment: thickness and snow depth to the ice of the column as it
+/// is, then concentration. Each part at or below Config::minIncrement in size is
+/// left out. Ice created in a column without ice takes its thickness and snow depth
+/// from the increment.
+Applied applyIncrement(Column & col, const Increment & incr, const Config & cfg,
+                       const std::vector<Tracer> & tracers);
 
 /// Empty when CICE can start from this column; otherwise what is wrong with it.
 std::string invalid(const Column & col, const Config & cfg,

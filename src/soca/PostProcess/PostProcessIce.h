@@ -29,6 +29,7 @@ class PostProcessIce {
  public:
   class CiceRestartParameters : public oops::Parameters {
     OOPS_CONCRETE_PARAMETERS(CiceRestartParameters, oops::Parameters)
+
    public:
     oops::RequiredParameter<std::string> input{"input",
       "CICE restart of the background. Its variables that are not per-category are copied "
@@ -38,6 +39,7 @@ class PostProcessIce {
 
   class Parameters : public oops::Parameters {
     OOPS_CONCRETE_PARAMETERS(Parameters, oops::Parameters)
+
    public:
     oops::RequiredParameter<CiceRestartParameters> ciceRestart{"cice restart", this};
     oops::OptionalParameter<std::vector<double>> bounds{"category bounds",
@@ -56,14 +58,25 @@ class PostProcessIce {
       "category 1 or not thicker than this (m); otherwise new ice is created.", 1.39, this};
     oops::Parameter<double> maxSnowRatio{"max snow to ice thickness ratio",
       "Limit for snow created by the post-processing.", 0.25, this};
+    oops::Parameter<bool> applyThickness{"apply thickness increment",
+      "Apply the increment of sea_ice_thickness as well.", false, this};
+    oops::Parameter<bool> applySnowDepth{"apply snow depth increment",
+      "Apply the increment of sea_ice_snow_thickness as well.", false, this};
+    oops::Parameter<double> maxThicknessFactor{"max thickness factor",
+      "A thickness increment makes a category thicker or thinner by this factor at most.",
+      1.4, this};
     oops::OptionalParameter<std::string> budgetFile{"budget file",
       "YAML file to write the budget to.", this};
   };
 
   PostProcessIce(const Geometry & geom, const eckit::Configuration & conf);
 
-  /// Applies `increment` (sea_ice_area_fraction) to the restart `cice restart: input`
-  /// and writes `cice restart: output`.
+  /// The variables the increment must hold: sea_ice_area_fraction, and
+  /// sea_ice_thickness and sea_ice_snow_thickness when they are applied.
+  std::vector<std::string> incrementVariables() const;
+
+  /// Applies `increment` to the restart `cice restart: input` and writes
+  /// `cice restart: output`.
   void postprocess(const Increment & increment) const;
 
  private:

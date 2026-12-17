@@ -102,9 +102,13 @@ std::vector<std::string> categoryVariables(const std::string & path, size_t & nc
 
 // Budget of one hemisphere, summed over cells with the cell area as weight.
 const size_t kQuantities = 5;       // per category: area, ice, snow, ice heat, snow heat
-const size_t kCounts = 9;           // cells modified, categories emptied, created; then the
-                                    // area change asked, possible and applied, for the
-                                    // positive (from 3) and the negative (from 6) increments
+// Counts: three for the hemisphere, then kSignCounts for the positive and as many for
+// the negative increments of each kind. "Asked" is the increment and "applied" what
+// was changed; for the area, "possible" is what keeps the concentration within 0 to 1.
+enum Count {kCellsModified, kCategoriesEmptied, kCategoriesCreated, kHemisphereCounts};
+enum SignCount {kAreaAsked, kAreaPossible, kAreaApplied, kIceAsked, kIceApplied,
+                kSnowAsked, kSnowApplied, kSignCounts};
+const size_t kCounts = kHemisphereCounts + 2 * kSignCounts;
 const char * const kQuantityNames[kQuantities] = {
   "area (1e3 km2)", "ice volume (km3)", "snow volume (km3)", "ice heat (EJ)", "snow heat (EJ)"};
 const double kQuantityUnits[kQuantities] = {1e9, 1e9, 1e9, 1e18, 1e18};
@@ -120,14 +124,25 @@ PostProcessIce::PostProcessIce(const Geometry & geom, const eckit::Configuration
 
 // -----------------------------------------------------------------------------
 
+std::vector<std::string> PostProcessIce::incrementVariables() const {
+  std::vector<std::string> names = {"sea_ice_area_fraction"};
+  if (params_.applyThickness) names.push_back("sea_ice_thickness");
+  if (params_.applySnowDepth) names.push_back("sea_ice_snow_thickness");
+  return names;
+}
+
+// -----------------------------------------------------------------------------
+
 void PostProcessIce::postprocess(const Increment & increment) const {
   const std::string & input = params_.ciceRestart.value().input.value();
   const auto & comm = geom_.getComm();
 
   // --- checks before any field is read: the increment, the header of the restart
   //     and the configuration
-  if (!increment.fieldSet().has("sea_ice_area_fraction")) {
-    throw eckit::UserError("PostProcessIce: the increment has no sea_ice_area_fraction", Here());
+  for (const std::string & required : incrementVariables()) {
+    if (!increment.fieldSet().has(required)) {
+      throw eckit::UserError("PostProcessIce: the increment has no " + required, Here());
+    }
   }
   size_t ncat = 0;
   const std::vector<std::string> ciceNames = categoryVariables(input, ncat);
@@ -154,6 +169,7 @@ void PostProcessIce::postprocess(const Increment & increment) const {
   cfg.newIceSnowRatio = params_.newIceSnowRatio;
   cfg.maxAddedIceThickness = params_.maxAddedIceThickness;
   cfg.maxSnowRatio = params_.maxSnowRatio;
+  cfg.maxThicknessFactor = params_.maxThicknessFactor;
   cfg.check();
 
   // The soca field of every category of every variable, and the rule of every tracer.
@@ -207,13 +223,26 @@ void PostProcessIce::postprocess(const Increment & increment) const {
   };
 
   // --- the grid and the increment
-  const auto da = atlas::array::make_view<double, 2>(
-      increment.fieldSet().field("sea_ice_area_fraction"));
   const auto ghost = atlas::array::make_view<int, 1>(geom_.functionSpace().ghost());
   const auto lonlat = atlas::array::make_view<double, 2>(geom_.functionSpace().lonlat());
   const auto mask = atlas::array::make_view<double, 2>(geom_.fields().field("interp_mask"));
   const auto area = atlas::array::make_view<double, 2>(geom_.fields().field("area"));
   const size_t npts = ghost.size();
+  // concentration, and thickness and snow depth as means over the ice; the last two
+  // are 0 when they are not applied
+  const auto da = atlas::array::make_view<double, 2>(
+      increment.fieldSet().field("sea_ice_area_fraction"));
+  auto optionalIncrement = [&](const std::string & name, bool apply) {
+    std::vector<double> values(npts, 0.0);
+    if (apply) {
+      const auto view = atlas::array::make_view<double, 2>(increment.fieldSet().field(name));
+      for (size_t i = 0; i < npts; ++i) values[i] = view(i, 0);
+    }
+    return values;
+  };
+  const std::vector<double> dh = optionalIncrement("sea_ice_thickness", params_.applyThickness);
+  const std::vector<double> dhs = optionalIncrement("sea_ice_snow_thickness",
+                                                    params_.applySnowDepth);
 
   // --- before anything changes: the model's empty-category values, the category
   //     bounds, and values on land (the writer sets land to 0)
@@ -279,10 +308,19 @@ void PostProcessIce::postprocess(const Increment & increment) const {
   auto count = [&](size_t hemisphere, size_t c) -> double & {
     return budget[hemisphere * perHemisphere + ncat * kQuantities + c];
   };
+  // the count `c` for increments of the sign of `increment`
+  auto signCount = [&](size_t hemisphere, double increment, size_t c) -> double & {
+    return count(hemisphere, kHemisphereCounts + (increment > 0.0 ? 0 : kSignCounts) + c);
+  };
+  // an increment too small to be applied counts as none
+  auto zeroIfSmall = [&](double x) { return std::abs(x) > cfg.minIncrement ? x : 0.0; };
   std::vector<Quantities> before(ncat);
   std::string problem;                   // the first invalid result on this task
   for (size_t i = 0; i < npts && problem.empty(); ++i) {
-    if (ghost(i) || mask(i, 0) <= 0.0 || std::abs(da(i, 0)) <= cfg.minIncrement) continue;
+    const icecolumn::Increment incr = {zeroIfSmall(da(i, 0)), zeroIfSmall(dh[i]),
+                                       zeroIfSmall(dhs[i])};
+    if (ghost(i) || mask(i, 0) <= 0.0
+        || (incr.concentration == 0.0 && incr.thickness == 0.0 && incr.snowDepth == 0.0)) continue;
     const size_t h = lonlat(i, 1) < 0.0 ? 1 : 0;
     get(i);
     double total = 0.0;
@@ -290,11 +328,15 @@ void PostProcessIce::postprocess(const Increment & increment) const {
       before[n] = quantities(n);
       total += col.aicen[n];
     }
-    // asked: the increment; possible: what of it keeps the concentration within 0 to 1
-    const size_t sign = da(i, 0) > 0.0 ? 3 : 6;
-    count(h, sign) += da(i, 0) * area(i, 0);
-    count(h, sign + 1) += (std::min(1.0, std::max(0.0, total + da(i, 0))) - total) * area(i, 0);
-    if (!icecolumn::applyIncrement(col, da(i, 0), cfg, tracers)) continue;
+    if (incr.concentration != 0.0) {
+      const double possible = std::min(1.0, std::max(0.0, total + incr.concentration)) - total;
+      signCount(h, incr.concentration, kAreaAsked) += incr.concentration * area(i, 0);
+      signCount(h, incr.concentration, kAreaPossible) += possible * area(i, 0);
+    }
+    signCount(h, incr.thickness, kIceAsked) += incr.thickness * total * area(i, 0);
+    signCount(h, incr.snowDepth, kSnowAsked) += incr.snowDepth * total * area(i, 0);
+    const icecolumn::Applied applied = icecolumn::applyIncrement(col, incr, cfg, tracers);
+    if (!applied.changed) continue;
     const std::string invalid = icecolumn::invalid(col, cfg, tracers);
     if (!invalid.empty()) {
       std::ostringstream msg;
@@ -304,15 +346,17 @@ void PostProcessIce::postprocess(const Increment & increment) const {
       continue;
     }
     put(i);
-    count(h, 0) += 1.0;
+    count(h, kCellsModified) += 1.0;
+    signCount(h, incr.thickness, kIceApplied) += applied.iceVolume * area(i, 0);
+    signCount(h, incr.snowDepth, kSnowApplied) += applied.snowVolume * area(i, 0);
     for (size_t n = 0; n < ncat; ++n) {
       const Quantities after = quantities(n);
       for (size_t q = 0; q < kQuantities; ++q) {
         change(h, n, q) += (after[q] - before[n][q]) * area(i, 0);
       }
-      count(h, sign + 2) += (after[0] - before[n][0]) * area(i, 0);
-      count(h, 1) += before[n][0] > 0.0 && after[0] == 0.0;
-      count(h, 2) += before[n][0] == 0.0 && after[0] > 0.0;
+      signCount(h, incr.concentration, kAreaApplied) += (after[0] - before[n][0]) * area(i, 0);
+      count(h, kCategoriesEmptied) += before[n][0] > 0.0 && after[0] == 0.0;
+      count(h, kCategoriesCreated) += before[n][0] == 0.0 && after[0] > 0.0;
     }
   }
   // An invalid result stops the run on every task, with the message of the first task
@@ -331,14 +375,29 @@ void PostProcessIce::postprocess(const Increment & increment) const {
   report << std::setprecision(6);
   for (size_t h = 0; h < 2; ++h) {
     report << (h == 0 ? "north:" : "south:") << std::endl
-           << "  cells modified: " << count(h, 0) << std::endl
-           << "  categories emptied: " << count(h, 1) << std::endl
-           << "  categories created: " << count(h, 2) << std::endl;
-    for (size_t sign = 3; sign <= 6; sign += 3) {
-      report << "  area change, " << (sign == 3 ? "positive" : "negative")
-             << " increments (1e3 km2): asked " << count(h, sign) / 1e9
-             << ", possible " << count(h, sign + 1) / 1e9
-             << ", applied " << count(h, sign + 2) / 1e9 << std::endl;
+           << "  cells modified: " << count(h, kCellsModified) << std::endl
+           << "  categories emptied: " << count(h, kCategoriesEmptied) << std::endl
+           << "  categories created: " << count(h, kCategoriesCreated) << std::endl;
+    const char * const signNames[] = {"positive", "negative"};
+    for (double sign : {1.0, -1.0}) {
+      report << "  area change, " << signNames[sign < 0.0] << " increments (1e3 km2): asked "
+             << signCount(h, sign, kAreaAsked) / 1e9
+             << ", possible " << signCount(h, sign, kAreaPossible) / 1e9
+             << ", applied " << signCount(h, sign, kAreaApplied) / 1e9 << std::endl;
+    }
+    for (double sign : {1.0, -1.0}) {
+      if (params_.applyThickness) {
+        report << "  ice volume change, " << signNames[sign < 0.0]
+               << " thickness increments (km3): asked " << signCount(h, sign, kIceAsked) / 1e9
+               << ", applied " << signCount(h, sign, kIceApplied) / 1e9 << std::endl;
+      }
+    }
+    for (double sign : {1.0, -1.0}) {
+      if (params_.applySnowDepth) {
+        report << "  snow volume change, " << signNames[sign < 0.0]
+               << " snow depth increments (km3): asked " << signCount(h, sign, kSnowAsked) / 1e9
+               << ", applied " << signCount(h, sign, kSnowApplied) / 1e9 << std::endl;
+      }
     }
     report << "  change:" << std::endl;
     Quantities totals = {};

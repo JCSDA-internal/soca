@@ -1,19 +1,19 @@
 # PostProcessIce: the sea-ice analysis increment in a CICE restart
 
-`PostProcessIce` applies the sea-ice concentration increment of the analysis to a
-per-category CICE restart, so that the model can start from it. CICE does no
-clean-up when it reads a restart, so what is written here has to be a state the
-model could have produced itself.
-
-Thickness and snow depth increments are read by the applications but not applied yet.
+`PostProcessIce` applies the sea-ice increments of the analysis to a per-category
+CICE restart, so that the model can start from it: the concentration increment
+always, the thickness and snow depth increments when they are switched on. CICE
+does no clean-up when it reads a restart, so what is written here has to be a
+state the model could have produced itself.
 
 ## What it guarantees
 
-- **Increments only.** A cell whose increment is at or below `min increment` is
-  written exactly as it was read. A zero increment gives an identical restart.
+- **Increments only.** A cell whose increments are at or below `min increment`
+  is written exactly as it was read. A zero increment gives an identical restart.
 - **Ice that survives keeps its properties.** Only `aicen`, `vicen` and `vsnon`
-  change. Thickness, snow depth and every tracer of a category that still has ice
-  are untouched.
+  change. A concentration increment leaves the thickness, snow depth and every
+  tracer of a category that still has ice untouched; a thickness increment changes
+  only `vicen`, a snow depth increment only `vsnon`.
 - **Every per-category variable has a rule.** The list of variables comes from the
   restart file. A per-category variable the code has no rule for stops the run
   with its name; it is never passed through stale.
@@ -25,8 +25,17 @@ Thickness and snow depth increments are read by the applications but not applied
 
 ## Rules
 
-`Δa` is the concentration increment of the cell. An increment never does the
-opposite of its sign.
+`Δa` is the concentration increment of the cell, `Δh` the increment of the mean
+ice thickness over the ice and `Δhs` the increment of the mean snow depth over the ice
+(`sea_ice_area_fraction`, `sea_ice_thickness`, `sea_ice_snow_thickness`). `Δh`
+and `Δhs` are applied only with `apply thickness increment: true` and
+`apply snow depth increment: true`; without them the increment needs only the
+concentration. An increment never does the opposite of its sign. Thickness and
+snow depth are applied first, to the ice of the background; the concentration
+increment then acts on the result. Ice that it creates in a cell without ice
+takes its thickness and snow depth from Δh and Δhs. Ice that it creates beside ice
+of the background does not: there Δh and Δhs are changes of the ice of the
+background, and the new ice is `new ice thickness` thick.
 
 **Δa < 0: remove the thinnest ice first.** The target is `max(0, Σaicen + Δa)`; a
 target below `min concentration` becomes 0. Area is taken from category 1 upward.
@@ -45,6 +54,14 @@ emptied category gets the empty state.
   more of the cell: `aicen`, `vicen` and `vsnon` are multiplied by one factor.
 - Otherwise new ice is created in category 1 at `new ice thickness`.
 
+A cell without ice gets new ice too. There the background thickness and snow depth
+are zero, so Δh and Δhs are the thickness and snow depth of the analysis, and the
+new ice takes them when they are applied: the thickness is Δh, not below
+`new ice thickness` and not above `max thickness of added ice`, in the category of
+that thickness; the snow depth is Δhs, not below `new ice snow ratio` and not above
+`max snow to ice thickness ratio` times that thickness. Without them the new ice is
+`new ice thickness` thick, in category 1.
+
 > Category 2: area 0.30, 1.0 m of ice, 0.10 m of snow. Category 4: area 0.50,
 > 3.0 m. Δa = +0.05. The thinnest ice is 1.0 m, below the limit of 1.39 m, so
 > category 2 grows to area 0.35 at the same thickness and snow depth. Cell volume
@@ -53,8 +70,55 @@ emptied category gets the empty state.
 > Only category 4: area 0.50, 3.0 m. Δa = +0.05. The thinnest ice is above the
 > limit, so category 1 gets new ice: area 0.05, 0.2 m. Cell volume +0.01 m.
 > Extending the 3 m ice instead would add +0.15 m.
+>
+> Open water. Δa = +0.2, Δh = 1.0 m, Δhs = 0.5 m. Category 2 gets new ice: area
+> 0.2, 1.0 m thick, with 0.25 m of snow (the limit). With Δh = 3.0 m it is 1.39 m
+> thick; with Δh = 0.05 m, or below zero, it is 0.2 m thick in category 1.
 
 With `max thickness of added ice: 0`, added area always goes to category 1.
+
+**Δh: the mean thickness moves by Δh, inside the bounds of every category.**
+The categories that have an upper bound are multiplied by one factor,
+`(hb + Δh) / hb`, with `hb` their own mean thickness: they keep their proportions
+and their mean moves by Δh. The thickest category has no upper bound and gets
+thicker or thinner by Δh itself; under a common factor it would take most of every
+increment and could grow without limit. No category changes by more than
+`max thickness factor`, up or down, and none leaves the bounds of its own
+category. Where a limit is reached the cell moves by less than Δh, never by more.
+Only `vicen` changes: areas, snow and tracers are untouched (enthalpy and salinity
+are per unit volume). Ice is not moved to the next category: that would mix its
+tracers with the ice there, and the model does it properly by itself.
+
+> Category 2 (0.64 to 1.39 m): area 0.5, 1.00 m. Category 3 (1.39 to 2.47 m): area
+> 0.4, 2.00 m. Category 5 (above 4.57 m): area 0.03, 21 m. Mean thickness 2.075 m.
+> Δh = +0.10 m. Categories 2 and 3 have a mean of 1.444 m, so their factor is
+> 1.069: they become 1.069 m and 2.138 m thick. Category 5 becomes 21.10 m. The
+> mean is 2.175 m, as asked.
+>
+> Without category 5 and with category 3 at 2.40 m: the factor is 1.062, category
+> 3 would become 2.548 m and stops at 2.47 m. The mean moves by 0.065 m of the
+> 0.10 m.
+
+**Δhs: the snow of every category changes by one factor, up to a limit.** The
+factor is `(hs + Δhs) / hs`, not below 0, with `hs` the mean snow depth over the
+ice. `vsnon` of every category is multiplied by it, so the snow stays distributed
+over the categories as it was. Added snow stops at
+`max snow to ice thickness ratio` times the ice thickness of the category, because
+the model turns snow that presses the ice surface below sea level into ice. That
+happens at a ratio of 0.33 for ice without brine and at a lower one for ice with
+brine, between 0.25 and 0.31 for most ice of two production restarts. Snow that is
+deeper already is left alone. Snow tracers are untouched where snow remains. A category that
+loses all its snow gets the model's snow-free values. If the cell has ice but no
+snow at all, every category gets snow of depth `Δhs`, with the same limit, at
+0 °C like the model's snowfall.
+
+> Category 1: area 0.2, 0.30 m of ice, 0.05 m of snow. Category 3: area 0.6, 2.0 m
+> of ice, 0.30 m of snow. Mean snow depth 0.2375 m; limits 0.075 m and 0.50 m.
+>
+> - Δhs = +0.05: factor 1.21. Snow 0.061 m and 0.363 m, mean 0.2875 m as asked.
+> - Δhs = +0.20: factor 1.84. Both stop at their limit, 0.075 m and 0.50 m. Mean
+>   0.394 m instead of 0.4375 m.
+> - Δhs = −0.10: factor 0.58. Snow 0.029 m and 0.174 m.
 
 **Empty state.** The values the model keeps in categories without ice are read from
 the restart before anything is changed (they depend on the model configuration;
@@ -70,7 +134,7 @@ freezing temperature of the cell, which is where the code takes it from.
 | `qice00k` | mushy enthalpy of the layer at that temperature and salinity |
 | `alvl`, `vlvl` | 1 (level ice) |
 | `iage`, `apnd`, `hpnd`, `ipnd`, `smliq00k` | 0 |
-| `qsno00k` | the model's value on snow-free ice; with `new ice snow ratio` above 0, snow at the same temperature |
+| `qsno00k` | the model's value on snow-free ice; with snow, snow at the same temperature |
 | `smice00k`, `rhos00k`, `rsnw00k` | the empty values, which are the model's new-snow values |
 
 This is consolidated ice. It is deliberately not the frazil that Icepack's
@@ -87,10 +151,13 @@ postprocess ice:
   # everything below is optional; the values shown are the defaults
   min increment: 1.0e-6                  # increments at or below this are not applied
   min concentration: 1.0e-4              # a smaller total concentration becomes open water
-  new ice thickness: 0.2                 # m, must lie in category 1
-  new ice snow ratio: 0.0                # snow depth / ice thickness on new ice
-  max thickness of added ice: 1.39       # m
-  max snow to ice thickness ratio: 0.25  # limit for snow created here
+  new ice thickness: 0.2                 # m, in category 1; the least thickness of new ice
+  new ice snow ratio: 0.0                # least snow depth / ice thickness on new ice
+  max thickness of added ice: 1.39       # m; new ice is not thicker, unless `new ice thickness` is
+  max snow to ice thickness ratio: 0.25  # limit for snow created or added here
+  apply thickness increment: false       # also apply the increment of sea_ice_thickness
+  apply snow depth increment: false      # also apply the increment of sea_ice_snow_thickness
+  max thickness factor: 1.4              # largest change of a category by a thickness increment
   # category bounds: [0, 0.6445072, 1.3914335, 2.4701794, 4.5672879]   # default: CICE's formula
   # budget file: ice_postproc_budget.yml     # the report below, as a file
 ```
@@ -144,3 +211,18 @@ negative increment:
 
 In the example most of the negative increments fall on cells without ice, so
 little of what they ask can be removed.
+
+When the thickness or snow depth increment is applied, the report has two more
+lines for each, after the area lines:
+
+```
+  ice volume change, positive thickness increments (km3): asked 1601.39, applied 1312.45
+  ice volume change, negative thickness increments (km3): asked -1362.72, applied -1071.25
+  snow volume change, positive snow depth increments (km3): asked 61.8944, applied 4.98139
+  snow volume change, negative snow depth increments (km3): asked 0, applied 0
+```
+
+"Asked" is the increment times the ice area of the background, and "applied" the
+volume the increment changed. They differ where a category reached a bound of its
+category, the thickness factor or the snow limit, and where more snow was to be
+removed than there is.

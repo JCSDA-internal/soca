@@ -45,8 +45,7 @@ class Postproc : public oops::Application {
     const PostProcessIce ppIce(geom, fullConfig.getSubConfiguration("postprocess ice"));
 
     const eckit::LocalConfiguration incrConfig(fullConfig, "increment");
-    const oops::Variables vars(std::vector<std::string>{
-        "sea_ice_area_fraction", "sea_ice_thickness", "sea_ice_snow_thickness"});
+    const oops::Variables vars(ppIce.incrementVariables());
     soca::Increment incr(geom, vars, util::DateTime(incrConfig.getString("date")));
     incr.read(incrConfig);
     oops::Log::test() << " Increment: " << incr << std::endl;

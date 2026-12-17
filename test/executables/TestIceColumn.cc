@@ -257,10 +257,14 @@ CASE("zero and sub-threshold increments") {
   std::mt19937 rng(1);
   for (int i = 0; i < 2000; ++i) {
     const Column before = randomColumn(s, rng);
-    for (double da : {0.0, 1.0e-6, -1.0e-6, 5.0e-7, -5.0e-7}) {
-      Column c = before;
-      EXPECT(!ic::applyIncrement(c, da, s.cfg, s.tracers));
-      EXPECT(same(c, before));
+    for (double x : {0.0, 1.0e-6, -1.0e-6, 5.0e-7, -5.0e-7}) {
+      for (const ic::Increment & incr : {ic::Increment{x, 0.0, 0.0}, ic::Increment{0.0, x, 0.0},
+                                         ic::Increment{0.0, 0.0, x}, ic::Increment{x, -x, x}}) {
+        Column c = before;
+        const ic::Applied applied = ic::applyIncrement(c, incr, s.cfg, s.tracers);
+        EXPECT(!applied.changed && applied.iceVolume == 0.0 && applied.snowVolume == 0.0);
+        EXPECT(same(c, before));
+      }
     }
   }
 }
@@ -276,7 +280,7 @@ void testRandomIncrements(const Setup & s, unsigned seed) {
     EXPECT(ic::invalid(before, s.cfg, s.tracers).empty());
     const double da = (u(rng) < 0.5 ? -1.0 : 1.0) * std::pow(10.0, -5.0 * u(rng));
     Column c = before;
-    const bool modified = ic::applyIncrement(c, da, s.cfg, s.tracers);
+    const bool modified = ic::applyIncrement(c, {da}, s.cfg, s.tracers).changed;
     const std::string problem = ic::invalid(c, s.cfg, s.tracers);
     EXPECT_MSG(problem.empty(), [&]() { oops::Log::error() << problem << std::endl; });
 
@@ -352,20 +356,20 @@ CASE("pairs of opposite increments") {
 
     if (a0 + da <= 1.0) {                                         // +da then -da
       Column c = before;
-      if (ic::applyIncrement(c, da, s.cfg, s.tracers)) {
-        EXPECT(ic::applyIncrement(c, -da, s.cfg, s.tracers));
+      if (ic::applyIncrement(c, {da}, s.cfg, s.tracers).changed) {
+        EXPECT(ic::applyIncrement(c, {-da}, s.cfg, s.tracers).changed);
         EXPECT(sameBulk(s, c, before));
         ++nUp;
       }
     }
     if (a0 - da >= s.cfg.minConcentration) {                      // -da then +da
       Column c = before;
-      EXPECT(ic::applyIncrement(c, -da, s.cfg, s.tracers));
+      EXPECT(ic::applyIncrement(c, {-da}, s.cfg, s.tracers).changed);
       int n = 0;
       while (before.aicen[n] == 0.0) ++n;                         // the thinnest ice
       const bool reversible = c.aicen[n] > 0.0 && (n == 0
           || before.vicen[n] <= s.cfg.maxAddedIceThickness * before.aicen[n]);
-      EXPECT(ic::applyIncrement(c, da, s.cfg, s.tracers));
+      EXPECT(ic::applyIncrement(c, {da}, s.cfg, s.tracers).changed);
       EXPECT(near(sum(c.aicen), a0, ic::puny + kTol));
       if (reversible) {
         EXPECT(sameBulk(s, c, before));
@@ -394,7 +398,7 @@ CASE("1000 alternating and zero-mean increments") {
   const double tol = kTol * std::sqrt(static_cast<double>(N));
 
   Column c = start;
-  for (int i = 0; i < N; ++i) ic::applyIncrement(c, i % 2 ? 0.01 : -0.01, s.cfg, s.tracers);
+  for (int i = 0; i < N; ++i) ic::applyIncrement(c, {i % 2 ? 0.01 : -0.01}, s.cfg, s.tracers);
   EXPECT(sameBulk(s, c, start, tol));
   EXPECT(sameCategory(c, start, 2));                 // the thick ice was never touched
 
@@ -407,7 +411,7 @@ CASE("1000 alternating and zero-mean increments") {
   }
   std::shuffle(noise.begin(), noise.end(), rng);
   c = start;
-  for (double da : noise) ic::applyIncrement(c, da, s.cfg, s.tracers);
+  for (double da : noise) ic::applyIncrement(c, {da}, s.cfg, s.tracers);
   EXPECT(sameBulk(s, c, start, tol));
   oops::Log::info() << "after " << N << " zero-mean increments ice volume changed by "
                      << sum(c.vicen) - sum(start.vicen) << " m, snow by "
@@ -422,9 +426,10 @@ CASE("edge cases") {
   // open water: nothing to remove; ice is created at the freezing temperature
   Column c = openWater(s);
   const Column water = c;
-  EXPECT(!ic::applyIncrement(c, -0.3, s.cfg, s.tracers) && same(c, water));
-  EXPECT(!ic::applyIncrement(c, 5.0e-5, s.cfg, s.tracers) && same(c, water));   // < min conc.
-  EXPECT(ic::applyIncrement(c, 0.3, s.cfg, s.tracers));
+  EXPECT(!ic::applyIncrement(c, {-0.3}, s.cfg, s.tracers).changed && same(c, water));
+  // below the minimum concentration
+  EXPECT(!ic::applyIncrement(c, {5.0e-5}, s.cfg, s.tracers).changed && same(c, water));
+  EXPECT(ic::applyIncrement(c, {0.3}, s.cfg, s.tracers).changed);
   EXPECT(c.aicen[0] == 0.3 && near(c.vicen[0], 0.06) && c.vsnon[0] == 0.0);
   EXPECT(c.tracers[iT][0] == kTf && c.tracers[iQs][0] == kNoSnow);
   EXPECT(c.tracers[s.index("alvl")][0] == 1.0 && c.tracers[s.index("vlvl")][0] == 1.0);
@@ -435,13 +440,13 @@ CASE("edge cases") {
   for (int n = 1; n < kNcat; ++n) EXPECT(sameCategory(c, water, n));
   EXPECT(ic::invalid(c, s.cfg, s.tracers).empty());
   // ... and taking it away again gives back open water
-  EXPECT(ic::applyIncrement(c, -0.3, s.cfg, s.tracers) && same(c, water));
+  EXPECT(ic::applyIncrement(c, {-0.3}, s.cfg, s.tracers).changed && same(c, water));
 
   // new ice with snow; brackish water (freezing above -1.8 C) gets -1.8 C ice
   Setup snowy = s;
   snowy.cfg.newIceSnowRatio = 0.2;
   c = openWater(s, -0.4);
-  EXPECT(ic::applyIncrement(c, 0.1, snowy.cfg, snowy.tracers));
+  EXPECT(ic::applyIncrement(c, {0.1}, snowy.cfg, snowy.tracers).changed);
   EXPECT(near(c.vsnon[0], 0.1 * 0.2 * 0.2) && c.tracers[iT][0] == ic::Tocnfrz);
   EXPECT(c.tracers[iQs][0] == ic::snowEnthalpy(ic::Tocnfrz));
 
@@ -450,45 +455,46 @@ CASE("edge cases") {
   setIce(s, c, 1, 0.4, 1.0, 0.1);
   setIce(s, c, 3, 0.6, 3.0, 0.2);
   Column full = c;
-  EXPECT(!ic::applyIncrement(c, 0.2, s.cfg, s.tracers) && same(c, full));
+  EXPECT(!ic::applyIncrement(c, {0.2}, s.cfg, s.tracers).changed && same(c, full));
   setIce(s, c, 3, 0.55, 3.0, 0.2);
-  EXPECT(ic::applyIncrement(c, 0.2, s.cfg, s.tracers) && near(sum(c.aicen), 1.0, 1.0e-15));
+  EXPECT(ic::applyIncrement(c, {0.2}, s.cfg, s.tracers).changed);
+  EXPECT(near(sum(c.aicen), 1.0, 1.0e-15));
 
   // thinnest ice is 1.0 m, below the limit: it gains the area (snow and all)
   c = openWater(s);
   setIce(s, c, 1, 0.30, 1.0, 0.10);
   setIce(s, c, 3, 0.50, 3.0, 0.20);
   Column before = c;
-  EXPECT(ic::applyIncrement(c, 0.05, s.cfg, s.tracers));
+  EXPECT(ic::applyIncrement(c, {0.05}, s.cfg, s.tracers).changed);
   EXPECT(near(c.aicen[1], 0.35) && near(c.vicen[1], 0.35) && near(c.vsnon[1], 0.035));
   EXPECT(c.aicen[0] == 0.0 && sameCategory(c, before, 3));
   // ... with the limit below it, new ice goes into category 1
   Setup thin = s;
   thin.cfg.maxAddedIceThickness = 0.0;
   c = before;
-  EXPECT(ic::applyIncrement(c, 0.05, thin.cfg, thin.tracers));
+  EXPECT(ic::applyIncrement(c, {0.05}, thin.cfg, thin.tracers).changed);
   EXPECT(near(c.aicen[0], 0.05) && near(c.vicen[0], 0.01) && sameCategory(c, before, 1));
   // ... but category 1 ice always gains the area, whatever the limit
   c = openWater(s);
   setIce(s, c, 0, 0.30, 0.6, 0.10);
-  EXPECT(ic::applyIncrement(c, 0.05, thin.cfg, thin.tracers));
+  EXPECT(ic::applyIncrement(c, {0.05}, thin.cfg, thin.tracers).changed);
   EXPECT(near(c.aicen[0], 0.35) && near(c.vicen[0], 0.35 * 0.6));
 
   // a single thick category: new ice beside it; removal keeps its thickness
   c = openWater(s);
   setIce(s, c, 3, 0.50, 3.0, 0.20);
   before = c;
-  EXPECT(ic::applyIncrement(c, 0.05, s.cfg, s.tracers));
+  EXPECT(ic::applyIncrement(c, {0.05}, s.cfg, s.tracers).changed);
   EXPECT(near(sum(c.vicen), 1.5 + 0.05 * 0.2) && sameCategory(c, before, 3));
   c = before;
-  EXPECT(ic::applyIncrement(c, -0.05, s.cfg, s.tracers));
+  EXPECT(ic::applyIncrement(c, {-0.05}, s.cfg, s.tracers).changed);
   EXPECT(near(c.aicen[3], 0.45) && near(c.vicen[3], 1.35) && near(c.vsnon[3], 0.09));
 
   // removal empties the thinnest category first and takes the rest from the next
   c = openWater(s);
   setIce(s, c, 0, 0.04, 0.3, 0.02);
   setIce(s, c, 1, 0.30, 1.0, 0.10);
-  EXPECT(ic::applyIncrement(c, -0.10, s.cfg, s.tracers));
+  EXPECT(ic::applyIncrement(c, {-0.10}, s.cfg, s.tracers).changed);
   EXPECT(sameCategory(c, water, 0));
   EXPECT(near(c.aicen[1], 0.24) && near(c.vicen[1], 0.24) && near(c.vsnon[1], 0.024));
 
@@ -496,7 +502,7 @@ CASE("edge cases") {
   c = openWater(s);
   setIce(s, c, 0, 0.1, 0.3, 0.02);
   setIce(s, c, 4, 0.2, 6.0, 0.30);
-  EXPECT(ic::applyIncrement(c, -0.29995, s.cfg, s.tracers) && same(c, water));
+  EXPECT(ic::applyIncrement(c, {-0.29995}, s.cfg, s.tracers).changed && same(c, water));
 
   // the validator sees what it should
   c = before;
@@ -512,6 +518,308 @@ CASE("edge cases") {
   c = before;
   setIce(s, c, 1, 0.6, 1.0, 0.0);                              // sum 1.1
   EXPECT(!ic::invalid(c, s.cfg, s.tracers).empty());
+}
+
+// The mean thickness and snow depth over the ice of a column.
+double meanThickness(const Column & c) { return sum(c.vicen) / sum(c.aicen); }
+double meanSnowDepth(const Column & c) { return sum(c.vsnon) / sum(c.aicen); }
+
+// Everything of category n but the ice volume is as it was.
+bool onlyIceVolumeDiffers(const Column & a, const Column & b, int n) {
+  Column x = a;
+  x.vicen[n] = b.vicen[n];
+  return sameCategory(x, b, n);
+}
+
+CASE("thickness increment") {
+  Setup s = makeSetup();
+  const std::vector<double> & bounds = s.cfg.bounds;
+  const Column water = openWater(s);
+
+  // the worked example: category 2 gets thicker by the factor, category 3 stops at
+  // its upper bound
+  Column c = water;
+  setIce(s, c, 1, 0.5, 1.00, 0.10);
+  setIce(s, c, 2, 0.4, 2.40, 0.20);
+  Column before = c;
+  const double h0 = meanThickness(before), factor = (h0 + 0.10) / h0;
+  EXPECT(near(h0, 1.46 / 0.9));
+  ic::Applied applied = ic::applyIncrement(c, {0.0, 0.10, 0.0}, s.cfg, s.tracers);
+  EXPECT(applied.changed && applied.snowVolume == 0.0);
+  EXPECT(near(c.vicen[1], 0.5 * factor) && near(c.vicen[2], 0.4 * bounds[3]));
+  EXPECT(near(applied.iceVolume, sum(c.vicen) - sum(before.vicen)));
+  EXPECT(applied.iceVolume < 0.10 * 0.9);                  // less than asked
+  for (int n = 0; n < kNcat; ++n) EXPECT(onlyIceVolumeDiffers(c, before, n));
+  EXPECT(ic::invalid(c, s.cfg, s.tracers).empty());
+  // category 3 lies on its bound now: more of the same sign leaves it alone
+  before = c;
+  EXPECT(ic::applyIncrement(c, {0.0, 0.10, 0.0}, s.cfg, s.tracers).changed);
+  EXPECT(c.vicen[2] == before.vicen[2] && c.vicen[1] > before.vicen[1]);
+
+  // without a bound in the way the mean thickness changes by the increment, and the
+  // opposite increment takes the column back
+  c = water;
+  setIce(s, c, 1, 0.5, 1.00, 0.10);
+  setIce(s, c, 2, 0.4, 2.00, 0.20);
+  before = c;
+  EXPECT(ic::applyIncrement(c, {0.0, 0.05, 0.0}, s.cfg, s.tracers).changed);
+  EXPECT(near(meanThickness(c), meanThickness(before) + 0.05));
+  EXPECT(ic::applyIncrement(c, {0.0, -0.05, 0.0}, s.cfg, s.tracers).changed);
+  EXPECT(sameBulk(s, c, before));
+
+  // the open category changes by the increment itself, the others by one factor that
+  // moves their mean by the increment: a thick sliver does not take most of it
+  c = water;
+  setIce(s, c, 1, 0.5, 1.00, 0.10);
+  setIce(s, c, 2, 0.4, 2.00, 0.20);
+  setIce(s, c, 4, 0.03, 21.0, 0.30);
+  before = c;
+  EXPECT(ic::applyIncrement(c, {0.0, 0.10, 0.0}, s.cfg, s.tracers).changed);
+  const double boundedFactor = (1.3 / 0.9 + 0.10) / (1.3 / 0.9);
+  EXPECT(near(c.vicen[1], 0.5 * boundedFactor) && near(c.vicen[2], 0.8 * boundedFactor));
+  EXPECT(near(c.vicen[4], 0.03 * 21.10));
+  EXPECT(near(meanThickness(c), meanThickness(before) + 0.10));
+  EXPECT(ic::applyIncrement(c, {0.0, -0.10, 0.0}, s.cfg, s.tracers).changed);
+  EXPECT(sameBulk(s, c, before));
+  // thin ice beside a sliver: the thin ice reaches the factor limit, the sliver gets
+  // the increment and no more
+  c = water;
+  setIce(s, c, 0, 0.6, 0.30, 0.05);
+  setIce(s, c, 4, 0.02, 25.0, 0.30);
+  ic::applyIncrement(c, {0.0, 0.30, 0.0}, s.cfg, s.tracers);
+  EXPECT(near(c.vicen[0], 0.6 * 0.30 * 1.4) && near(c.vicen[4], 0.02 * 25.30));
+  // the open category alone: the increment, limited by the factor and its lower bound
+  c = water;
+  setIce(s, c, 4, 0.001, 27.0, 0.30);
+  ic::applyIncrement(c, {0.0, -5.0, 0.0}, s.cfg, s.tracers);
+  EXPECT(near(c.vicen[4], 0.001 * 22.0));
+  ic::applyIncrement(c, {0.0, -15.0, 0.0}, s.cfg, s.tracers);
+  EXPECT(near(c.vicen[4], 0.001 * 22.0 / 1.4));
+  c = water;
+  setIce(s, c, 4, 0.1, 5.0, 0.30);
+  ic::applyIncrement(c, {0.0, -1.0, 0.0}, s.cfg, s.tracers);
+  EXPECT(near(c.vicen[4], 0.1 * bounds[4]));
+
+  // the factor is limited, up and down; thinning stops at the lower bound
+  c = water;
+  setIce(s, c, 0, 0.5, 0.30, 0.05);
+  before = c;
+  EXPECT(ic::applyIncrement(c, {0.0, 5.0, 0.0}, s.cfg, s.tracers).changed);
+  EXPECT(near(c.vicen[0], 0.5 * 0.30 * 1.4));
+  c = before;
+  EXPECT(ic::applyIncrement(c, {0.0, -5.0, 0.0}, s.cfg, s.tracers).changed);
+  EXPECT(near(c.vicen[0], 0.5 * 0.30 / 1.4));
+  c = water;
+  setIce(s, c, 2, 0.5, 1.50, 0.05);
+  EXPECT(ic::applyIncrement(c, {0.0, -1.0, 0.0}, s.cfg, s.tracers).changed);
+  EXPECT(near(c.vicen[2], 0.5 * bounds[2]));
+  s.cfg.maxThicknessFactor = 0.9;
+  EXPECT_THROWS_AS(s.cfg.check(), std::invalid_argument);
+  s.cfg.maxThicknessFactor = 1.4;
+
+  // open water has no thickness to change
+  c = water;
+  EXPECT(!ic::applyIncrement(c, {0.0, 0.3, 0.0}, s.cfg, s.tracers).changed && same(c, water));
+
+  // random columns: only ice volumes change, in the direction of the increment and
+  // inside the category; where nothing limits it the mean changes by the increment
+  std::mt19937 rng(6);
+  std::uniform_real_distribution<double> u(-1.0, 1.0);
+  int nExact = 0;
+  for (int i = 0; i < 20000; ++i) {
+    before = randomColumn(s, rng);
+    if (sum(before.aicen) == 0.0) continue;
+    const double dh = u(rng) * meanThickness(before);
+    c = before;
+    applied = ic::applyIncrement(c, {0.0, dh, 0.0}, s.cfg, s.tracers);
+    const std::string problem = ic::invalid(c, s.cfg, s.tracers);
+    EXPECT_MSG(problem.empty(), [&]() { oops::Log::error() << problem << std::endl; });
+    EXPECT(near(applied.iceVolume, sum(c.vicen) - sum(before.vicen)));
+    // what every category gets when nothing limits it
+    const int open = kNcat - 1;
+    const double boundedArea = sum(before.aicen) - before.aicen[open];
+    const double boundedVolume = sum(before.vicen) - before.vicen[open];
+    const double gamma = boundedArea > 0.0 ? 1.0 + dh * boundedArea / boundedVolume : 1.0;
+    bool limited = false;
+    for (int n = 0; n < kNcat; ++n) {
+      EXPECT(onlyIceVolumeDiffers(c, before, n));
+      EXPECT(dh > 0.0 ? c.vicen[n] >= before.vicen[n] : c.vicen[n] <= before.vicen[n]);
+      const double unlimited = n < open ? before.vicen[n] * gamma
+                                        : before.vicen[n] + dh * before.aicen[n];
+      if (before.aicen[n] > 0.0 && !near(c.vicen[n], unlimited)) limited = true;
+    }
+    if (!limited) {
+      EXPECT(near(meanThickness(c), meanThickness(before) + dh, 1.0e-11));
+      ++nExact;
+    }
+  }
+  EXPECT(nExact > 2000);
+  oops::Log::info() << "thickness increments applied in full: " << nExact << " of 20000"
+                    << std::endl;
+}
+
+CASE("snow depth increment") {
+  const Setup s = makeSetup();
+  const size_t iQs = s.index("qsno001");
+  const Column water = openWater(s);
+  auto iceUnchanged = [&](const Column & a, const Column & b) {
+    Column x = a;
+    x.vsnon = b.vsnon;
+    for (size_t t = 0; t < s.tracers.size(); ++t) {
+      if (s.tracers[t].ofSnow) x.tracers[t] = b.tracers[t];
+    }
+    return same(x, b);
+  };
+
+  // the worked example: snow limits 0.075 m and 0.50 m (0.25 of the ice thickness)
+  Column start = water;
+  setIce(s, start, 0, 0.2, 0.30, 0.05);
+  setIce(s, start, 2, 0.6, 2.00, 0.30);
+  EXPECT(near(meanSnowDepth(start), 0.2375));
+  // ... more snow, under the limits: one factor, the mean as asked, tracers untouched
+  Column c = start;
+  ic::Applied applied = ic::applyIncrement(c, {0.0, 0.0, 0.05}, s.cfg, s.tracers);
+  EXPECT(applied.changed && applied.iceVolume == 0.0 && near(applied.snowVolume, 0.05 * 0.8));
+  EXPECT(near(meanSnowDepth(c), 0.2875));
+  EXPECT(near(c.vsnon[0] / start.vsnon[0], c.vsnon[2] / start.vsnon[2]));
+  Column x = c;
+  x.vsnon = start.vsnon;
+  EXPECT(same(x, start));
+  // ... much more snow: both categories stop at their limit
+  c = start;
+  applied = ic::applyIncrement(c, {0.0, 0.0, 0.20}, s.cfg, s.tracers);
+  EXPECT(near(c.vsnon[0], 0.2 * 0.075) && near(c.vsnon[2], 0.6 * 0.50));
+  EXPECT(near(meanSnowDepth(c), 0.39375) && applied.snowVolume < 0.20 * 0.8);
+  // ... less snow
+  c = start;
+  EXPECT(ic::applyIncrement(c, {0.0, 0.0, -0.10}, s.cfg, s.tracers).changed);
+  EXPECT(near(meanSnowDepth(c), 0.1375));
+  EXPECT(near(c.vsnon[0] / start.vsnon[0], c.vsnon[2] / start.vsnon[2]));
+  EXPECT(c.tracers[iQs][0] == start.tracers[iQs][0]);
+  // ... more snow removed than there is: snow-free ice, with the snow-free tracer values
+  c = start;
+  applied = ic::applyIncrement(c, {0.0, 0.0, -1.0}, s.cfg, s.tracers);
+  EXPECT(sum(c.vsnon) == 0.0 && near(applied.snowVolume, -0.19) && iceUnchanged(c, start));
+  for (int n : {0, 2}) {
+    EXPECT(c.tracers[iQs][n] == kNoSnow && c.tracers[s.index("smliq001")][n] == 0.0);
+    EXPECT(c.tracers[s.index("smice001")][n] == 330.0 && c.tracers[s.index("rhos001")][n] == 100.0);
+    EXPECT(c.tracers[s.index("rsnw001")][n] == 100.0);
+  }
+  EXPECT(ic::invalid(c, s.cfg, s.tracers).empty());
+
+  // ice without any snow: every category gets the depth asked for, as snow at 0 C
+  // (the model's snowfall); a negative increment has nothing to remove
+  const Column bare = c;
+  EXPECT(!ic::applyIncrement(c, {0.0, 0.0, -0.1}, s.cfg, s.tracers).changed && same(c, bare));
+  EXPECT(ic::applyIncrement(c, {0.0, 0.0, 0.06}, s.cfg, s.tracers).changed);
+  EXPECT(near(c.vsnon[0], 0.2 * 0.06) && near(c.vsnon[2], 0.6 * 0.06) && iceUnchanged(c, bare));
+  for (int n : {0, 2}) EXPECT(c.tracers[iQs][n] == ic::snowEnthalpy(0.0));
+  EXPECT(c.tracers[s.index("rsnw001")][0] == 100.0 && c.tracers[s.index("smliq001")][0] == 0.0);
+  EXPECT(ic::invalid(c, s.cfg, s.tracers).empty());
+  c = bare;
+  EXPECT(ic::applyIncrement(c, {0.0, 0.0, 0.2}, s.cfg, s.tracers).changed);
+  EXPECT(near(c.vsnon[0], 0.2 * 0.075) && near(c.vsnon[2], 0.6 * 0.2));      // thin ice: limit
+
+  // snow deeper than the limit already is left alone when snow is added
+  c = water;
+  setIce(s, c, 0, 0.2, 0.30, 0.12);
+  setIce(s, c, 2, 0.6, 2.00, 0.30);
+  Column before = c;
+  EXPECT(ic::applyIncrement(c, {0.0, 0.0, 0.05}, s.cfg, s.tracers).changed);
+  EXPECT(c.vsnon[0] == before.vsnon[0] && c.vsnon[2] > before.vsnon[2]);
+
+  // open water has no snow to change
+  c = water;
+  EXPECT(!ic::applyIncrement(c, {0.0, 0.0, 0.1}, s.cfg, s.tracers).changed && same(c, water));
+
+  // random columns: the ice is untouched, snow changes in the direction of the
+  // increment, and added snow respects the limit
+  std::mt19937 rng(7);
+  std::uniform_real_distribution<double> u(-0.3, 0.3);
+  for (int i = 0; i < 20000; ++i) {
+    before = randomColumn(s, rng);
+    const double dhs = u(rng);
+    c = before;
+    applied = ic::applyIncrement(c, {0.0, 0.0, dhs}, s.cfg, s.tracers);
+    const std::string problem = ic::invalid(c, s.cfg, s.tracers);
+    EXPECT_MSG(problem.empty(), [&]() { oops::Log::error() << problem << std::endl; });
+    EXPECT(iceUnchanged(c, before));
+    EXPECT(near(applied.snowVolume, sum(c.vsnon) - sum(before.vsnon)));
+    for (int n = 0; n < kNcat; ++n) {
+      EXPECT(dhs > 0.0 ? c.vsnon[n] >= before.vsnon[n] : c.vsnon[n] <= before.vsnon[n]);
+      if (c.vsnon[n] > before.vsnon[n]) {
+        EXPECT(c.vsnon[n] <= s.cfg.maxSnowRatio * c.vicen[n] * (1.0 + 1.0e-12));
+      }
+      if ((c.vsnon[n] > 0.0) == (before.vsnon[n] > 0.0)) {      // snow tracers untouched
+        EXPECT(c.tracers[iQs][n] == before.tracers[iQs][n]);
+      }
+    }
+  }
+}
+
+// The three parts together: thickness and snow depth act on the ice of the
+// background, then the concentration increment on the result.
+CASE("combined increments") {
+  const Setup s = makeSetup();
+  const Column water = openWater(s);
+  Column start = water;
+  setIce(s, start, 1, 0.30, 1.00, 0.10);
+  setIce(s, start, 3, 0.50, 3.00, 0.20);
+
+  // less area, thicker ice, more snow: the same as the three one after another
+  Column c = start, byHand = start;
+  const ic::Applied applied = ic::applyIncrement(c, {-0.05, 0.10, 0.02}, s.cfg, s.tracers);
+  ic::applyIncrement(byHand, {0.0, 0.10, 0.0}, s.cfg, s.tracers);
+  const double thicker = sum(byHand.vicen) - sum(start.vicen);
+  ic::applyIncrement(byHand, {0.0, 0.0, 0.02}, s.cfg, s.tracers);
+  ic::applyIncrement(byHand, {-0.05, 0.0, 0.0}, s.cfg, s.tracers);
+  EXPECT(applied.changed && same(c, byHand));
+  EXPECT(near(applied.iceVolume, thicker) && near(applied.snowVolume, 0.02 * 0.8));
+  EXPECT(near(sum(c.aicen), 0.75) && c.vicen[1] / c.aicen[1] > 1.0);
+
+  // open water: the new ice has the thickness and snow depth of the increment
+  const size_t iQs = s.index("qsno001");
+  c = water;
+  EXPECT(ic::applyIncrement(c, {0.2, 0.5, 0.1}, s.cfg, s.tracers).changed);
+  EXPECT(near(c.vicen[0], 0.2 * 0.5) && near(c.vsnon[0], 0.2 * 0.1));
+  EXPECT(c.tracers[iQs][0] == ic::snowEnthalpy(std::min(kTf, ic::Tocnfrz)));
+  EXPECT(ic::invalid(c, s.cfg, s.tracers).empty());
+  EXPECT(ic::applyIncrement(c, {-0.2, 0.0, 0.0}, s.cfg, s.tracers).changed && same(c, water));
+  // ... in the category of that thickness, with the snow limit
+  c = water;
+  ic::applyIncrement(c, {0.2, 1.0, 0.5}, s.cfg, s.tracers);
+  EXPECT(c.aicen[0] == 0.0 && c.aicen[1] == 0.2 && near(c.vicen[1], 0.2 * 1.0));
+  EXPECT(near(c.vsnon[1], 0.2 * s.cfg.maxSnowRatio * 1.0));
+  EXPECT(c.tracers[s.index("alvl")][1] == 1.0 && sameCategory(c, water, 0));
+  EXPECT(ic::invalid(c, s.cfg, s.tracers).empty());
+  // ... not thicker than ice that may be added
+  c = water;
+  ic::applyIncrement(c, {0.2, 3.0, 0.0}, s.cfg, s.tracers);
+  EXPECT(near(sum(c.vicen), 0.2 * s.cfg.maxAddedIceThickness) && sum(c.vsnon) == 0.0);
+  EXPECT(ic::invalid(c, s.cfg, s.tracers).empty());
+  // ... and not thinner than `new ice thickness`, which a negative increment gets too
+  for (const double dh : {0.05, -0.5}) {
+    c = water;
+    ic::applyIncrement(c, {0.2, dh, -0.1}, s.cfg, s.tracers);
+    EXPECT(near(c.vicen[0], 0.2 * s.cfg.newIceThickness) && c.vsnon[0] == 0.0);
+    EXPECT(c.tracers[iQs][0] == kNoSnow);
+  }
+  // new ice beside thick ice: the increments belong to the thick ice
+  c = water;
+  setIce(s, c, 3, 0.50, 3.00, 0.20);
+  ic::applyIncrement(c, {0.1, 0.5, 0.1}, s.cfg, s.tracers);
+  EXPECT(near(c.vicen[0], 0.1 * s.cfg.newIceThickness) && c.vsnon[0] == 0.0);
+  EXPECT(near(c.vicen[3], 0.50 * 3.5));
+
+  // random columns and increments give valid columns
+  std::mt19937 rng(8);
+  std::uniform_real_distribution<double> u(-1.0, 1.0);
+  for (int i = 0; i < 20000; ++i) {
+    c = randomColumn(s, rng);
+    ic::applyIncrement(c, {0.3 * u(rng), u(rng), 0.3 * u(rng)}, s.cfg, s.tracers);
+    const std::string problem = ic::invalid(c, s.cfg, s.tracers);
+    EXPECT_MSG(problem.empty(), [&]() { oops::Log::error() << problem << std::endl; });
+  }
 }
 
 CASE("random increments, default options") {

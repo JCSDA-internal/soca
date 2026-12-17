@@ -1,8 +1,6 @@
  Increment: 
   Valid time: 2018-04-15T00:00:00Z
- sea_ice_area_fraction   min=-0.0001291020478915   max=0.0006871776136695   mean=0.0000047064389425
-     sea_ice_thickness   min=0.0000000000000000   max=0.0000000000000000   mean=0.0000000000000000
-sea_ice_snow_thickness   min=0.0000000000000000   max=0.0000000000000000   mean=0.0000000000000000
+sea_ice_area_fraction   min=-0.0001291020478915   max=0.0006871776136695   mean=0.0000047064389425
 PostProcessIce budget:
 north:
   cells modified: 0
