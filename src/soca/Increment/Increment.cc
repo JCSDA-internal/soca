@@ -7,6 +7,8 @@
 
 #include <iomanip>
 #include <numeric>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "atlas/field.h"
@@ -42,9 +44,7 @@ namespace soca {
   // -----------------------------------------------------------------------------
   Increment::Increment(const Geometry & geom, const oops::Variables & vars,
                        const util::DateTime & vt)
-    : Fields(geom, vars, vt), nlevs_(geom.fields()["vert_coord"].shape(1)),
-      varlens_(vars.size(), geom.IteratorDimension() == 2 ? nlevs_ : 1),
-      totalLen_(std::accumulate(varlens_.begin(), varlens_.end(), 0))
+    : Fields(geom, vars, vt), nlevs_(geom.fields()["vert_coord"].shape(1))
   {
     // For now, creation of the fields and their accompanying metadata is done on
     // the Fortran side. This will be moved to the C++ side at a later date.
@@ -309,55 +309,79 @@ namespace soca {
 
   // -----------------------------------------------------------------------------
 
-  oops::LocalIncrement Increment::getLocal(const GeometryIterator & iter) const {
-      // fill in vector
-    std::vector<double> values(totalLen_, 0);
-    size_t idx = 0;
-    for (const auto & var : vars_.variables()) {
-      const auto & view = atlas::array::make_view<double, 2>(fieldSet_.field(var));
-      if (geom_.IteratorDimension() == 2) {
-        // 2D case, iterate over levels
-        for (size_t lvl = 0; lvl < view.shape(1); lvl++) {
-          values[idx++] = view(iter.i(), lvl);
-        }
-        // skip the levels that are not in this variable
-        idx += (nlevs_ - view.shape(1));
-      } else if (geom_.IteratorDimension() == 3) {
-        if (view.shape(1) > iter.k()) {
-          // 3D case, only add if this variable has this level
-          values[idx] = view(iter.i(), iter.k());
-        }
-        idx++;
-      }
+  /// Levels [l1, l2) of a variable with nl levels at the iterator's point (k, covering levels
+  /// k1..k2): ocean-level variables take k1..k2, the others (ssh, ice, ...) are whole at k = 0.
+  static void localRange(const size_t nl, const size_t nlevs, const size_t k, const size_t k1,
+                         const size_t k2, size_t & l1, size_t & l2) {
+    l1 = 0;
+    l2 = 0;
+    if (nl == nlevs) {
+      l1 = k1;
+      l2 = k2 + 1;
+    } else if (k == 0) {
+      l2 = nl;
     }
-    ASSERT(values.size() == totalLen_);
-    return oops::LocalIncrement(vars_, values, varlens_);
   }
 
   // -----------------------------------------------------------------------------
 
-  void Increment::setLocal(const oops::LocalIncrement & values, const GeometryIterator & iter) {
-    const std::vector<double> & vals = values.getVals();
-    size_t idx = 0;
+  oops::LocalIncrement Increment::getLocal(const GeometryIterator & iter) const {
+    size_t k1, k2, l1, l2;
+    std::vector<double> tau;
+    geom_.localLevels(iter.i(), iter.k(), k1, k2, tau);
+    std::vector<double> values;
+    std::vector<int> varlens;
     for (const auto & var : vars_.variables()) {
-      auto field = fieldSet_.field(var);
+      const auto view = atlas::array::make_view<double, 2>(fieldSet_.field(var));
+      localRange(view.shape(1), nlevs_, iter.k(), k1, k2, l1, l2);
+      for (size_t l = l1; l < l2; ++l) values.push_back(view(iter.i(), l));
+      // 2d: nlevs values per variable, zero-padded (GETKF vertical localization expects that)
+      const size_t len = geom_.columnIterator() ? nlevs_ : l2 - l1;
+      values.resize(values.size() + len - (l2 - l1), 0.0);
+      varlens.push_back(len);
+    }
+    return oops::LocalIncrement(vars_, values, varlens);
+  }
+
+  // -----------------------------------------------------------------------------
+  /// Between two vertical nodes a level gets tau-weighted values from both. The upper node's
+  /// share is held in pending_ until the lower node is set, so that every level is written once
+  /// and after it is read (the analysis may be updated in place of the background).
+  void Increment::setLocal(const oops::LocalIncrement & values, const GeometryIterator & iter) {
+    const size_t i = iter.i();
+    const size_t k = iter.k();
+    size_t k1, k2, l1, l2;
+    std::vector<double> tau;
+    geom_.localLevels(i, k, k1, k2, tau);
+    const size_t kg = geom_.iteratorLevel(i, k);
+    const bool nextNode = geom_.iteratorVisits(i, k + 1);
+    const std::vector<double> & vals = values.getVals();
+    const std::vector<std::string> names = vars_.variables();
+    pending_.resize(names.size() * nlevs_);
+    size_t idx = 0;
+    for (size_t jv = 0; jv < names.size(); ++jv) {
+      auto field = fieldSet_.field(names[jv]);
       auto view = atlas::array::make_view<double, 2>(field);
-      if (geom_.IteratorDimension() == 2) {
-        // 2D case, iterate over levels
-        for (size_t lvl = 0; lvl < view.shape(1); lvl++) {
-          view(iter.i(), lvl) = vals[idx++];
+      const bool oceanLevels = view.shape(1) == nlevs_;
+      localRange(view.shape(1), nlevs_, k, k1, k2, l1, l2);
+      for (size_t l = l1; l < l2; ++l) {
+        const double v = vals[idx++];
+        if (oceanLevels && l < kg) {
+          // shared with the node above, which stored its share
+          ASSERT(pendingPoint_ == std::make_pair(i, k - 1));
+          view(i, l) = pending_[jv * nlevs_ + l] + tau[l - k1] * v;
+        } else if (oceanLevels && l > kg && nextNode) {
+          // shared with the node below, which completes it
+          pending_[jv * nlevs_ + l] = tau[l - k1] * v;
+        } else {
+          view(i, l) = v;
         }
-        idx += (nlevs_ - view.shape(1));
-      } else if (geom_.IteratorDimension() == 3) {
-        // 3D case, only set if this variable has this level
-        if (view.shape(1) > iter.k()) {
-          view(iter.i(), iter.k()) = vals[idx];
-        }
-        idx++;
       }
+      if (geom_.columnIterator()) idx += nlevs_ - (l2 - l1);
       field.set_dirty();
     }
     ASSERT(idx == vals.size());
+    pendingPoint_ = std::make_pair(i, k);
   }
 
   // -----------------------------------------------------------------------------

@@ -15,6 +15,7 @@
 #include <memory>
 #include <ostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "soca/Fortran.h"
@@ -115,8 +116,9 @@ namespace soca {
    private:
       F90flds keyFlds_;
       const size_t nlevs_;
-      const std::vector<int> varlens_;
-      const int totalLen_;
+      // setLocal between vertical nodes: the upper node's share, and the point that set it
+      std::vector<double> pending_;
+      std::pair<size_t, size_t> pendingPoint_{static_cast<size_t>(-1), 0};
   };
   // -----------------------------------------------------------------------------
 
