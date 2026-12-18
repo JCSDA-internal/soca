@@ -15,7 +15,6 @@
 #include "soca/Geometry/Geometry.h"
 #include "soca/GeometryIterator/GeometryIterator.h"
 #include "soca/Increment/Increment.h"
-#include "soca/LinearModel/OceanIceEmulator/LinearModelOceanIceEmulator.h"
 #include "soca/LinearVariableChange/LinearVariableChange.h"
 #include "soca/ModelBias/ModelBias.h"
 #include "soca/ModelBias/ModelBiasCovariance.h"
@@ -42,8 +41,6 @@ struct Traits {
   typedef soca::Increment                 Increment;
   typedef oops::UnstructuredInterpolator  LocalInterpolator;
 
-  typedef soca::LinearModelOceanIceEmulator  LinearModel;
-
   typedef soca::ModelBias            ModelAuxControl;
   typedef soca::ModelBiasIncrement   ModelAuxIncrement;
   typedef soca::ModelBiasCovariance  ModelAuxCovariance;
@@ -55,6 +52,7 @@ struct Traits {
   typedef ufo::ObsLocalization<GeometryIterator>   ObsLocalization;
 
   static void registerModels();
+  static void registerLinearModels();
   static void registerCovariances();
   static void registerNorms() {}
 };
