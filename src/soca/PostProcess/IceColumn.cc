@@ -326,49 +326,72 @@ bool changeConcentration(Column & col, const Increment & incr, const Config & cf
   const double total = std::accumulate(col.aicen.begin(), col.aicen.end(), 0.0);
   const double Tf = freezingTemperature(col, tracers);
 
+  const bool proportional = cfg.split == ConcentrationSplit::proportional;
+
   if (da < 0.0) {
-    // Remove the thinnest ice first. What is left of a category keeps its
-    // thickness, snow depth and tracers.
     double target = std::max(0.0, total + da);
     if (target < cfg.minConcentration) target = 0.0;
-    if (target >= total) return false;
-    double remove = target > 0.0 ? total - target : kInfinity;
-    for (size_t n = 0; n < ncat && remove > 0.0; ++n) {
-      if (col.aicen[n] == 0.0) continue;
-      const double left = col.aicen[n] - remove;
-      if (left < puny) {      // the model would remove it (zap_small_areas)
-        remove -= col.aicen[n];
-        emptyCategory(col, n, tracers, Tf);
-      } else {
-        scaleCategory(col, n, left / col.aicen[n]);
-        remove = 0.0;
+    if (target >= total) return false;      // no ice to remove
+    if (target == 0.0) {
+      // open water: every category is emptied
+      for (size_t n = 0; n < ncat; ++n) {
+        if (col.aicen[n] > 0.0) emptyCategory(col, n, tracers, Tf);
+      }
+    } else if (proportional) {
+      // every category loses the same share of its area; what is left of it keeps its
+      // thickness, snow depth and tracers
+      for (size_t n = 0; n < ncat; ++n) {
+        if (col.aicen[n] == 0.0) continue;
+        if (col.aicen[n] * target / total < puny) {     // the model would remove it
+          emptyCategory(col, n, tracers, Tf);           // (zap_small_areas)
+        } else {
+          scaleCategory(col, n, target / total);
+        }
+      }
+    } else {
+      // the thinnest ice is removed first; what is left of a category keeps its
+      // thickness, snow depth and tracers
+      double remove = total - target;
+      for (size_t n = 0; n < ncat && remove > 0.0; ++n) {
+        if (col.aicen[n] == 0.0) continue;
+        const double left = col.aicen[n] - remove;
+        if (left < puny) {      // the model would remove it (zap_small_areas)
+          remove -= col.aicen[n];
+          emptyCategory(col, n, tracers, Tf);
+        } else {
+          scaleCategory(col, n, left / col.aicen[n]);
+          remove = 0.0;
+        }
       }
     }
-    return true;
-  }
-
-  // Add area: to the thinnest ice of the cell, or as new ice.
-  const double target = std::min(1.0, total + da);
-  const double add = target - total;
-  if (target < cfg.minConcentration || add < puny) return false;
-  size_t n = 0;
-  while (n < ncat && col.aicen[n] == 0.0) ++n;
-  if (n == ncat) {
-    // no ice in the cell: new ice with the thickness and snow depth of the increment,
-    // inside the limits for new and added ice
-    const double thickness = std::max(cfg.newIceThickness,
-                                      std::min(incr.thickness, cfg.maxAddedIceThickness));
-    const double snowDepth = std::max(cfg.newIceSnowRatio * thickness,
-                                      std::min(incr.snowDepth, cfg.maxSnowRatio * thickness));
-    seedCategory(col, add, thickness, snowDepth, cfg.bounds, tracers, Tf);
-  } else if (n == 0 || col.vicen[n] <= cfg.maxAddedIceThickness * col.aicen[n]) {
-    // the thinnest ice is in category 1 or thin enough: it covers more of the cell,
-    // with the same thickness, snow depth and tracers
-    scaleCategory(col, n, (col.aicen[n] + add) / col.aicen[n]);
   } else {
-    // the thinnest ice is too thick to extend: new ice in category 1, which is empty
-    seedCategory(col, add, cfg.newIceThickness, cfg.newIceSnowRatio * cfg.newIceThickness,
-                 cfg.bounds, tracers, Tf);
+    // Add area: to the ice of the cell, or as new ice.
+    const double target = std::min(1.0, total + da);
+    const double add = target - total;
+    if (target < cfg.minConcentration || add < puny) return false;      // nothing to add
+    size_t n = 0;
+    while (n < ncat && col.aicen[n] == 0.0) ++n;
+    if (n == ncat) {
+      // no ice in the cell: new ice with the thickness and snow depth of the increment,
+      // inside the limits for new and added ice
+      const double thickness = std::max(cfg.newIceThickness,
+                                        std::min(incr.thickness, cfg.maxAddedIceThickness));
+      const double snowDepth = std::max(cfg.newIceSnowRatio * thickness,
+                                        std::min(incr.snowDepth, cfg.maxSnowRatio * thickness));
+      seedCategory(col, add, thickness, snowDepth, cfg.bounds, tracers, Tf);
+    } else if (proportional) {
+      // every category gains the same share of its area, with the same thickness, snow
+      // depth and tracers
+      for (size_t m = n; m < ncat; ++m) scaleCategory(col, m, target / total);
+    } else if (n == 0 || col.vicen[n] <= cfg.maxAddedIceThickness * col.aicen[n]) {
+      // the thinnest ice is in category 1 or thin enough: it covers more of the cell,
+      // with the same thickness, snow depth and tracers
+      scaleCategory(col, n, (col.aicen[n] + add) / col.aicen[n]);
+    } else {
+      // the thinnest ice is too thick to extend: new ice in category 1, which is empty
+      seedCategory(col, add, cfg.newIceThickness, cfg.newIceSnowRatio * cfg.newIceThickness,
+                   cfg.bounds, tracers, Tf);
+    }
   }
   return true;
 }

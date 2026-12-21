@@ -822,6 +822,77 @@ CASE("combined increments") {
   }
 }
 
+// `concentration split: proportional`: every category gains or loses the same share
+// of its area, so the mean thickness and snow depth of the ice do not change.
+CASE("proportional concentration split") {
+  Setup s = makeSetup();
+  s.cfg.split = ic::ConcentrationSplit::proportional;
+  const Column water = openWater(s);
+  Column before = water;
+  setIce(s, before, 0, 0.04, 0.30, 0.02);
+  setIce(s, before, 1, 0.30, 1.00, 0.10);
+  setIce(s, before, 3, 0.20, 3.00, 0.30);                   // total 0.54
+
+  // -20% and +10% of the area: every category by that factor, tracers untouched
+  for (const double factor : {0.8, 1.1}) {
+    Column c = before;
+    EXPECT(ic::applyIncrement(c, {0.54 * (factor - 1.0)}, s.cfg, s.tracers).changed);
+    for (int n = 0; n < kNcat; ++n) {
+      EXPECT(near(c.aicen[n], factor * before.aicen[n]));
+      EXPECT(near(c.vicen[n], factor * before.vicen[n]));
+      EXPECT(near(c.vsnon[n], factor * before.vsnon[n]));
+      for (size_t t = 0; t < c.tracers.size(); ++t) {
+        EXPECT(c.tracers[t][n] == before.tracers[t][n]);
+      }
+    }
+    EXPECT(ic::invalid(c, s.cfg, s.tracers).empty());
+  }
+
+  // limits: a full cell, and open water below `min concentration`
+  Column c = before;
+  ic::applyIncrement(c, {0.9}, s.cfg, s.tracers);
+  EXPECT(near(sum(c.aicen), 1.0) && near(sum(c.vicen), sum(before.vicen) / 0.54));
+  c = before;
+  ic::applyIncrement(c, {-0.54 + 0.5 * s.cfg.minConcentration}, s.cfg, s.tracers);
+  EXPECT(same(c, water));
+
+  // a cell without ice gets new ice, as with the other split
+  c = water;
+  ic::applyIncrement(c, {0.2}, s.cfg, s.tracers);
+  EXPECT(c.aicen[0] == 0.2 && near(c.vicen[0], 0.2 * s.cfg.newIceThickness));
+  EXPECT(ic::applyIncrement(c, {-0.2}, s.cfg, s.tracers).changed && same(c, water));
+
+  // random columns: valid, the asked area, the same mean thickness and snow depth,
+  // and an opposite increment returns the column
+  std::mt19937 rng(11);
+  std::uniform_real_distribution<double> u(0.0, 1.0);
+  int nReturned = 0;
+  for (int i = 0; i < 20000; ++i) {
+    before = randomColumn(s, rng);
+    const double a0 = sum(before.aicen);
+    const double da = (u(rng) < 0.5 ? -1.0 : 1.0) * std::pow(10.0, -4.0 * u(rng));
+    c = before;
+    const bool modified = ic::applyIncrement(c, {da}, s.cfg, s.tracers).changed;
+    const std::string problem = ic::invalid(c, s.cfg, s.tracers);
+    EXPECT_MSG(problem.empty(), [&]() { oops::Log::error() << problem << std::endl; });
+    double target = std::min(1.0, std::max(0.0, a0 + da));
+    if (target < s.cfg.minConcentration) target = da < 0.0 ? 0.0 : a0;
+    const double a1 = sum(c.aicen);
+    EXPECT(modified ? near(a1, target, kNcat * ic::puny + kTol) : same(c, before));
+    if (modified && a0 > 0.0 && a1 > 0.0) {
+      EXPECT(near(sum(c.vicen) / a1, sum(before.vicen) / a0, 1.0e-9));
+      EXPECT(near(sum(c.vsnon) / a1, sum(before.vsnon) / a0, 1.0e-9));
+      // where no limit was reached and the cell had `min concentration` to return to
+      if (target == a0 + da && a0 >= s.cfg.minConcentration) {
+        EXPECT(ic::applyIncrement(c, {-da}, s.cfg, s.tracers).changed);
+        EXPECT(sameBulk(s, c, before));
+        ++nReturned;
+      }
+    }
+  }
+  EXPECT(nReturned > 5000);
+}
+
 CASE("random increments, default options") {
   testRandomIncrements(makeSetup(), 2);
 }

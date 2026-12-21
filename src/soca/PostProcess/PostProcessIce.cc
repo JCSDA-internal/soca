@@ -165,6 +165,7 @@ void PostProcessIce::postprocess(const Increment & increment) const {
   }
   cfg.minIncrement = params_.minIncrement;
   cfg.minConcentration = params_.minConcentration;
+  cfg.split = params_.split;
   cfg.newIceThickness = params_.newIceThickness;
   cfg.newIceSnowRatio = params_.newIceSnowRatio;
   cfg.maxAddedIceThickness = params_.maxAddedIceThickness;

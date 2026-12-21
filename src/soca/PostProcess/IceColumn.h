@@ -34,18 +34,27 @@ constexpr double Tocnfrz = -1.8;     // freezing temperature used when a cell ho
 /// category is open).
 std::vector<double> ciceCategoryBounds(int ncat);
 
+/// How a concentration increment is shared between the categories of a cell that has ice.
+enum class ConcentrationSplit {
+  thinnestFirst,   // area is removed from the thinnest ice first and added as thin ice
+  proportional     // every category gains or loses the same share of its area, so the
+                   // mean thickness of the ice does not change
+};
+
 struct Config {
   std::vector<double> bounds;            // ncat + 1 values, see ciceCategoryBounds
   double minIncrement = 1.0e-6;          // increments at or below this are not applied
   double minConcentration = 1.0e-4;      // a smaller total concentration becomes open water
-  double newIceThickness = 0.2;          // m, thickness of ice created beside other ice. Ice
-                                         // created in a cell without ice has the thickness of
-                                         // the thickness increment, but not less than this
+  ConcentrationSplit split = ConcentrationSplit::thinnestFirst;
+  double newIceThickness = 0.2;          // m, thickness of ice created beside other ice
+                                         // (thinnestFirst only). Ice created in a cell
+                                         // without ice has the thickness of the thickness
+                                         // increment, but not less than this
   double newIceSnowRatio = 0.0;          // snow depth / ice thickness on created ice, with the
                                          // snow depth increment in the same way
   double maxAddedIceThickness = 1.39;    // m, ice of category 2 and up gains area only if
-                                         // thinner; ice is not created thicker than this,
-                                         // unless newIceThickness is larger
+                                         // thinner (thinnestFirst only); ice is not created
+                                         // thicker than this, unless newIceThickness is larger
   double maxSnowRatio = 0.25;            // snow depth / ice thickness limit for created snow
   double maxThicknessFactor = 1.4;       // a thickness increment changes the thickness of a
                                          // category by this factor at most, up or down

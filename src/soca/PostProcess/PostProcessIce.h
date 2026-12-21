@@ -14,11 +14,34 @@
 #include "oops/util/parameters/OptionalParameter.h"
 #include "oops/util/parameters/Parameter.h"
 #include "oops/util/parameters/Parameters.h"
+#include "oops/util/parameters/ParameterTraits.h"
 #include "oops/util/parameters/RequiredParameter.h"
+
+#include "soca/PostProcess/IceColumn.h"
 
 namespace soca {
 class Geometry;
 class Increment;
+
+struct ConcentrationSplitParameterTraitsHelper {
+  typedef icecolumn::ConcentrationSplit EnumType;
+  static constexpr char enumTypeName[] = "ConcentrationSplit";
+  static constexpr util::NamedEnumerator<EnumType> namedValues[] = {
+    {EnumType::thinnestFirst, "thinnest first"}, {EnumType::proportional, "proportional"}
+  };
+};
+
+}  // namespace soca
+
+namespace oops {
+
+template <>
+struct ParameterTraits<soca::icecolumn::ConcentrationSplit> :
+    public EnumParameterTraits<soca::ConcentrationSplitParameterTraitsHelper> {};
+
+}  // namespace oops
+
+namespace soca {
 
 /// Applies the sea-ice analysis increment to a per-category CICE restart.
 ///
@@ -49,6 +72,11 @@ class PostProcessIce {
       "Increments at or below this size are not applied.", 1.0e-6, this};
     oops::Parameter<double> minConcentration{"min concentration",
       "A cell whose concentration would be below this becomes open water.", 1.0e-4, this};
+    oops::Parameter<icecolumn::ConcentrationSplit> split{"concentration split",
+      "How a concentration increment is shared between the categories of a cell with ice: "
+      "`thinnest first` removes the thinnest ice first and adds thin ice; `proportional` "
+      "changes every category by the same share of its area.",
+      icecolumn::ConcentrationSplit::thinnestFirst, this};
     oops::Parameter<double> newIceThickness{"new ice thickness",
       "Thickness (m) of ice created in category 1.", 0.2, this};
     oops::Parameter<double> newIceSnowRatio{"new ice snow ratio",
