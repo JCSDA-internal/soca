@@ -9,9 +9,12 @@
 
 #include "oops/base/LinearModelBase.h"
 #include "oops/base/ModelBase.h"
+#include "oops/base/ModelSpaceCovarianceBase.h"
+#include "oops/interface/ErrorCovariance.h"
 #include "oops/interface/LinearModel.h"
 #include "oops/interface/Model.h"
 
+#include "soca/Covariance/ErrorCovariance.h"
 #include "soca/LinearModel/OceanIceEmulator/LinearModelOceanIceEmulator.h"
 #include "soca/Model/OceanIceEmulator/ModelOceanIceEmulator.h"
 #include "soca/Traits.h"
@@ -27,6 +30,11 @@ void Traits::registerLinearModels() {
   static oops::LinearModelMaker<Traits,
                                 oops::interface::LinearModel<Traits, LinearModelOceanIceEmulator> >
       makerSocaTlm_("LinearModelOceanIceEmulator");
+}
+
+void Traits::registerCovariances() {
+  static oops::CovarMaker<Traits, oops::ErrorCovariance<Traits, ErrorCovariance> >
+      makerSocaError_("SocaError");
 }
 
 }  // namespace soca
