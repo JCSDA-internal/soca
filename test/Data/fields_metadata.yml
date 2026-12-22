@@ -184,6 +184,56 @@
   io name: qsno<CATEGORY>_00<LEVEL>
 
 # --------------------------------------------------------------------------------------------------
+# Further CICE restart tracers; a restart that has them needs them here, because
+# the ice post-processing reads and writes every per-category variable of the file.
+# --------------------------------------------------------------------------------------------------
+- name: sea_ice_category<CATEGORY>_age
+  categories: 5
+  io file: ice
+  io sup name: iage
+  io name: iage<CATEGORY>
+
+- name: sea_ice_category<CATEGORY>_level_ice_area_fraction
+  categories: 5
+  io file: ice
+  io sup name: alvl
+  io name: alvl<CATEGORY>
+
+- name: sea_ice_category<CATEGORY>_level_ice_volume_fraction
+  categories: 5
+  io file: ice
+  io sup name: vlvl
+  io name: vlvl<CATEGORY>
+
+- name: sea_ice_snow_category<CATEGORY>_layer<LEVEL>_ice_mass
+  categories: 5
+  layers: 1
+  io file: ice
+  io sup name: smice00<LEVEL>
+  io name: smice<CATEGORY>_00<LEVEL>
+
+- name: sea_ice_snow_category<CATEGORY>_layer<LEVEL>_liquid_mass
+  categories: 5
+  layers: 1
+  io file: ice
+  io sup name: smliq00<LEVEL>
+  io name: smliq<CATEGORY>_00<LEVEL>
+
+- name: sea_ice_snow_category<CATEGORY>_layer<LEVEL>_density
+  categories: 5
+  layers: 1
+  io file: ice
+  io sup name: rhos00<LEVEL>
+  io name: rhos<CATEGORY>_00<LEVEL>
+
+- name: sea_ice_snow_category<CATEGORY>_layer<LEVEL>_grain_radius
+  categories: 5
+  layers: 1
+  io file: ice
+  io sup name: rsnw00<LEVEL>
+  io name: rsnw<CATEGORY>_00<LEVEL>
+
+# --------------------------------------------------------------------------------------------------
 # Thermodynamic ice state variables with category and level dimension
 # --------------------------------------------------------------------------------------------------
 - name: sea_ice_category<CATEGORY>_temperature

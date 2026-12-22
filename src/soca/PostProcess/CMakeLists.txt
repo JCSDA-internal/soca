@@ -1,6 +1,6 @@
 soca_target_sources(
-  IcePhysics.cc
-  IcePhysics.h
+  IceColumn.cc
+  IceColumn.h
   PostProcessIce.cc
   PostProcessIce.h
 )

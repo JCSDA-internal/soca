@@ -21,8 +21,7 @@ if(CMAKE_Fortran_COMPILER_ID STREQUAL GNU)
   ecbuild_add_fortran_flags("-ffpe-trap=invalid,zero,overflow,underflow" BUILD DEBUG)
 endif()
 if(CMAKE_Fortran_COMPILER_ID MATCHES Intel)  # Intel or IntelLLVM
-  # 1. icepack raises FPEs when compiled with default FP settings => fixable with =precise
-  # 2. some soca ctest output needs =strict to remain consistent between Intel and IntelLLVM
-  #    TODO: go back to =precise and adjust test tolerances?
+  # some soca ctest output needs =strict to remain consistent between Intel and IntelLLVM
+  # TODO: go back to =precise and adjust test tolerances?
   ecbuild_add_fortran_flags("-fp-model=strict")
 endif()

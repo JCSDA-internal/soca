@@ -52,7 +52,6 @@ include_directories( ${NETCDF_INCLUDE_DIRS} )
 # TODO update to allow switching between mom6solo (here) and UFS (external)
 ################################################################################
 add_subdirectory(external/mom6)
-add_subdirectory(external/icepack)
 
 ################################################################################
 # Sources
