@@ -46,6 +46,7 @@ set( soca_test_input
   testinput/eakf.yml
   testinput/ensanpproc.yml
   testinput/ensanpproc_ensda.yml
+  testinput/ensemble_interfaces.yml
   testinput/ensmeanandvariance.yml
   testinput/enspert.yml
   testinput/ensrecenter.yml
@@ -73,6 +74,7 @@ set( soca_test_input
   testinput/letkf.yml
   testinput/letkf_onestep_redist.yml
   testinput/letkf3d.yml
+  testinput/letkf_nodes.yml
   testinput/linearmodel_oceaniceemulator.yml
   testinput/makeobs.yml
   testinput/model.yml
@@ -97,6 +99,7 @@ set( soca_test_input
   testinput/soca2cice_new_freeboard.yml
   testinput/soca2cice_new_seed.yml
   testinput/soca2cice_new_bgfallback.yml
+  testinput/soca2cice_new_keepvolume.yml
 )
 
 set( soca_test_ref
@@ -148,6 +151,7 @@ set( soca_test_ref
   testref/letkf.test
   testref/letkf_onestep_redist.test
   testref/letkf3d.test
+  testref/letkf_nodes.test
   testref/makeobs.test
   testref/oceanSmoother.test
   testref/parameters_bump_cor_nicas_scales.test
@@ -161,6 +165,7 @@ set( soca_test_ref
   testref/soca2cice_new_freeboard.test
   testref/soca2cice_new_seed.test
   testref/soca2cice_new_bgfallback.test
+  testref/soca2cice_new_keepvolume.test
 )
 
 # Create directory for test input/output/reference and symlink all files
@@ -401,6 +406,10 @@ soca_add_test( NAME state
 
 soca_add_test( NAME increment
                SRC  TestIncrement.cc
+               TEST_DEPENDS test_soca_gridgen )
+
+soca_add_test( NAME ensemble_interfaces
+               SRC  TestEnsembleInterfaces.cc
                TEST_DEPENDS test_soca_gridgen )
 
 soca_add_test( NAME modelaux
@@ -784,6 +793,11 @@ soca_add_test( NAME letkf3d
               #  NOTRAPFPE
                TEST_DEPENDS test_soca_gridgen )
 
+# LETKF at vertical nodes
+soca_add_test( NAME letkf_nodes
+               EXE  soca_letkf.x
+               TEST_DEPENDS test_soca_gridgen )
+
 soca_add_test( NAME letkf_split_observer
                EXE  soca_letkf.x
               #  NOTRAPFPE
@@ -872,10 +886,25 @@ soca_add_test( NAME soca2cice_new_bgfallback
               TEST_DEPENDS test_soca_gridgen
                            test_soca_3dvar )
 
+# `concentration increment: keep volume` variant (default is keep thickness).
+file(COPY ${CMAKE_CURRENT_BINARY_DIR}/data_static/72x35x25/restarts/iced.2018-04-15-00000.nc
+     DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/data_generated/soca2cice_new_keepvolume/ )
+soca_add_test( NAME soca2cice_new_keepvolume
+              EXE  soca_postproc.x
+              MPI 2
+              NOTRAPFPE
+              TEST_DEPENDS test_soca_gridgen
+                           test_soca_3dvar )
+
 # Pure-C++ unit test for the per-column ice physics helpers
 # (adjustThicknessCategories, enforceFreeboard). No YAML / MPI / Geometry needed.
 ecbuild_add_test( TARGET  test_soca_icephysics
                   SOURCES executables/TestIcePhysics.cc
+                  LIBS    soca )
+
+# Pure-C++ unit test for the vertical node levels and their hat functions
+ecbuild_add_test( TARGET  test_soca_verticalnodes
+                  SOURCES executables/TestVerticalNodes.cc
                   LIBS    soca )
 
 # Regression test: legacy Fortran Soca2Cice path vs new C++ PostProcessIce
