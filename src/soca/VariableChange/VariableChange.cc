@@ -71,13 +71,11 @@ void VariableChange::changeVar(State & x, const oops::Variables & vars) const {
   // The following is TEMPORARY.
   // ----------------------------------------------------------------------------
   // We need to create some variables that VADER will need to run.
-  // TODO(Travis): This is a bit of a hack, create lat/lon directly here
+  // TODO(Travis): This is a bit of a hack, create depth directly here
   // or as a vader recipe.
   if (vars.has("sea_water_temperature")) {
     Log::debug() << "VariableChange::changeVar Pre-VADER variable changes. " << std::endl;
     oops::Variables preVaderVars(std::vector<std::string>{
-      "latitude",
-      "longitude",
       "sea_water_depth"});
     preVaderVars += x.variables();
     State preVader(x.geometry(), preVaderVars, x.validTime());
