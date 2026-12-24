@@ -46,7 +46,7 @@ namespace soca {
         throw eckit::NotImplemented("You should not be using SocaError, use SABER!", Here());}
       ~ErrorCovariance() {}
 
-      void linearize(const State &) {}
+      void relinearize(const State &) {}
       void multiply(const Increment &, Increment &) const {}
       void inverseMultiply(const Increment &, Increment &) const {}
       void randomize(Increment &) const {}
