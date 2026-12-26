@@ -26,7 +26,7 @@ See the [JEDI Documentation](https://jointcenterforsatellitedataassimilation-jed
 
 - [docs/postproc_application.md](docs/postproc_application.md): YAML setup for `soca_anpproc.x`
 	ensemble post-processing workflow.
-- [src/soca/VariableChange/Soca2Cice/README.md](src/soca/VariableChange/Soca2Cice/README.md):
+- [src/soca/PostProcess/README.md](src/soca/PostProcess/README.md):
 	sea-ice analysis post-processing details for CICE.
 - [src/soca/Utils/incrqc/README.md](src/soca/Utils/incrqc/README.md): increment quality-control
 	algorithm and configuration details.

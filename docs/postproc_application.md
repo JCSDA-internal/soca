@@ -168,25 +168,22 @@ increment postprocessing:
 This is active when `analysis postprocessing` is present.
 
 What the code does:
-- For each ensemble member:
-  - Adds final increment to the background state.
-  - Applies `Soca2Cice` variable change and writes CICE restart outputs, the
-    configuration comes from the `analysis postprocessing.sea ice variable change`.
+- For each ensemble member, applies the member's final increment to the member's
+  CICE background restart and writes the analysis restart. The configuration comes
+  from `analysis postprocessing.postprocess ice`; every option is described in
+  [src/soca/PostProcess/README.md](../src/soca/PostProcess/README.md).
+- `pattern` is replaced by the member number in the restart paths and in
+  `budget file`. Put it in `budget file` too, or all members write the same file.
 
 Sample YAML:
 
 ```yaml
 analysis postprocessing:
-  sea ice variable change:
-    pattern: "%mem%"
-    variable change name: Soca2Cice
-    cice background state:
-      restart: <cice_bg>
-      ncat: 5
-      ice_lev: 7
-      sno_lev: 1
-    cice output:
-      restart: <out_dir>/mem.%mem%/iced.nc
+  pattern: "%mem%"
+  postprocess ice:
+    cice restart:
+      input:  <bkg_dir>/mem.%mem%/iced.nc
+      output: <out_dir>/mem.%mem%/iced.nc
 ```
 
 ## Three common ensemble use cases
