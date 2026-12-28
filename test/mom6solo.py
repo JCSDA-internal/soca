@@ -57,7 +57,10 @@ with open('input.nml', 'w') as file:
 #----------------------------------------------------------------------------------------
 # prepare MOM_override (for setting intermediate restart file frequency)
 #----------------------------------------------------------------------------------------
-restartFrequency = round(pd.Timedelta(config['output']['frequency']).total_seconds() / 3600)
+fcOutput = config['output']['forecast']
+if isinstance(fcOutput, list):
+  fcOutput = fcOutput[0]
+restartFrequency = round(pd.Timedelta(fcOutput['frequency']).total_seconds() / 3600)
 overrides = {
   'RESTART_CONTROL' : 2,
   'RESTINT' : restartFrequency / 24.0
@@ -118,6 +121,6 @@ for fcstHr in range(restartFrequency, fcst_len+1, restartFrequency):
   # get init_date / fcstHr in a format such as ocn.forecast_mom6.fc.2018-04-15T00:00:00Z.PT1H.nc
   forecast_date = init_date + timedelta(hours=fcstHr)
   forecast_date_str = init_date.strftime("%Y-%m-%dT%H:%M:%SZ")
-  rst_dst = f"ocn.{config['output']['exp']}.fc.{forecast_date_str}.PT{fcstHr}H.nc"
+  rst_dst = f"ocn.{fcOutput['exp']}.fc.{forecast_date_str}.PT{fcstHr}H.nc"
 
-  shutil.move('RESTART/'+rst_src, config['output']['datadir']+'/'+rst_dst)
+  shutil.move('RESTART/'+rst_src, fcOutput['datadir']+'/'+rst_dst)

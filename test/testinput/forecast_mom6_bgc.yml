@@ -20,11 +20,12 @@ initial condition:
 forecast length: PT6H
 
 output:
-  frequency: PT6H
-  datadir: data_output/
-  exp: forecast_mom6_bgc
-  date: *date
-  type: fc
+  forecast:
+    frequency: PT6H
+    datadir: data_output/
+    exp: forecast_mom6_bgc
+    date: *date
+    type: fc
 
 test:
   reference filename: testref/forecast_mom6_bgc.test

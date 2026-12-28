@@ -32,11 +32,12 @@ initial condition:
 forecast length: PT6H
 
 output:
-  frequency: PT6H
-  datadir: data_output/
-  exp: forecast_identity
-  date: 2018-04-15T00:00:00Z
-  type: fc
+  forecast:
+    frequency: PT6H
+    datadir: data_output/
+    exp: forecast_identity
+    date: 2018-04-15T00:00:00Z
+    type: fc
 
 test:
   reference filename: testref/forecast_identity.test
