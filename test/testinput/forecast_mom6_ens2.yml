@@ -4,6 +4,7 @@ initial condition:
   date: 2018-04-15T00:00:00Z
   ocn_filename: data_static/72x35x25/restarts_ens/MOM.res.ens.2.nc
 output:
-  frequency: PT6H
-  datadir: data_output/
-  exp: fcst_ens2
+  forecast:
+    frequency: PT6H
+    datadir: data_output/
+    exp: fcst_ens2
