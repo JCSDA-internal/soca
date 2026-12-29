@@ -10,23 +10,24 @@ time window:
   end: 2018-04-16T00:00:00Z
 
 observations:
-- obs space:
-    name: 'BoxCar'
-    distribution:
-      name: InefficientDistribution
-    simulated variables: ['waterTemperature']
-    obsdatain:
-      engine:
-        type: H5File
-        obsfile: data_static/obs/prof.nc
-  obs localizations:
-  - localization method: Horizontal Box car
-    lengthscale: 3000e3
-  - localization method: Vertical localization
-    vertical lengthscale: 5
-    assign constant vertical coordinate to obs: true
-    constant vertical coordinate value: 2
-    localization function: Gaspari Cohn
+  observers:
+  - obs space:
+      name: 'BoxCar'
+      distribution:
+        name: InefficientDistribution
+      simulated variables: ['waterTemperature']
+      obsdatain:
+        engine:
+          type: H5File
+          obsfile: data_static/obs/prof.nc
+    obs localizations:
+    - localization method: Horizontal Box car
+      lengthscale: 3000e3
+    - localization method: Vertical localization
+      vertical lengthscale: 5
+      assign constant vertical coordinate to obs: true
+      constant vertical coordinate value: 2
+      localization function: Gaspari Cohn
 
 observation localizations reference:
     gridpoints:
