@@ -58,7 +58,7 @@ void Fields::accumul(const double & zz, const Fields & xx) {
 // -----------------------------------------------------------------------------
 
 void Fields::allReduceInPlace(const eckit::mpi::Comm & commEns) {
-  oops::mpi::allReduceInPlace(commEns, fieldSet_);
+  oops::mpi::allReduceInPlace(commEns, fieldSet_, eckit::mpi::sum());
 }
 
 // -----------------------------------------------------------------------------
