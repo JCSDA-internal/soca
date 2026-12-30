@@ -25,8 +25,7 @@ BkgErrFilt::BkgErrFilt(
     const oops::Variables & outerVars,
     const eckit::Configuration & covarConfig,
     const Parameters_ & params,
-    const oops::FieldSet3D & xb,
-    const oops::FieldSet3D & fg)
+    const oops::FieldSet3D & xb)
   : saber::OuterBlockBase(params, xb.validTime(), outerGeometryData, outerVars),
     innerGeometryData_(outerGeometryData),
     innerVars_(outerVars)

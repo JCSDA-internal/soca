@@ -150,7 +150,6 @@ class ParametricOceanStdDev : public saber::OuterBlockBase {
                                   const oops::Variables &,
                                   const eckit::Configuration &,
                                   const Parameters_ &,
-                                  const oops::FieldSet3D &,
                                   const oops::FieldSet3D &);
 
   virtual ~ParametricOceanStdDev() = default;
